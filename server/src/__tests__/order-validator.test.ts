@@ -140,16 +140,16 @@ describe('validateCreateOrderInput', () => {
 
   // ─── Invalid orderDate ────────────────────────────────────────────────────
 
-  it('rejects future date', () => {
+  it('accepts future date', () => {
     const result = validateCreateOrderInput({
       type: 'BUY',
       quantity: 100,
       price: 10,
       orderDate: '2099-12-31',
     });
-    expect(result.success).toBe(false);
-    if (result.success) return;
-    expect(result.errors['orderDate']).toBeDefined();
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.data.orderDate).toBe('2099-12-31');
   });
 
   it('rejects invalid date format', () => {
@@ -252,9 +252,11 @@ describe('validateUpdateOrderInput', () => {
     expect(result.success).toBe(false);
   });
 
-  it('rejects future date', () => {
+  it('accepts future date', () => {
     const result = validateUpdateOrderInput({ orderDate: '2099-01-01' });
-    expect(result.success).toBe(false);
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.data.orderDate).toBe('2099-01-01');
   });
 
   it('rejects invalid type', () => {

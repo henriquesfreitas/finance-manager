@@ -19,7 +19,7 @@ export interface CreateOrderInput {
   quantity: number;
   /** Unit price, must be greater than 0 */
   price: number;
-  /** ISO date string (YYYY-MM-DD), must not be in the future */
+  /** ISO date string (YYYY-MM-DD); future dates are allowed after client confirmation */
   orderDate: string;
   /** Contracted rate at purchase time — for TREASURY orders (e.g. 6.5 for IPCA+ 6.5%). Optional. */
   contractedRate?: number | null;
@@ -41,7 +41,7 @@ export interface UpdateOrderInput {
   quantity?: number;
   /** Unit price, must be greater than 0 when provided */
   price?: number;
-  /** ISO date string (YYYY-MM-DD), must not be in the future when provided */
+  /** ISO date string (YYYY-MM-DD) when provided */
   orderDate?: string;
   /** Contracted rate — pass null to clear it */
   contractedRate?: number | null;

@@ -3,9 +3,8 @@ import type { CreateOrderInput, UpdateOrderInput } from '../types/order.js';
 
 /**
  * Zod schema for creating an order.
- * Validates order type, positive quantity/price, and an ISO date that is
- * not in the future. The date is validated against `new Date()` at parse
- * time, so "today" is always accepted regardless of timezone.
+ * Validates order type, positive quantity/price, and a valid ISO date string.
+ * Future dates are permitted (the client alerts the user to confirm before saving).
  *
  * @example
  *   createOrderSchema.parse({ type: 'BUY', quantity: 100, price: 28.35, orderDate: '2024-01-15' })
@@ -24,14 +23,7 @@ export const createOrderSchema = z.object({
 
   orderDate: z
     .string()
-    .date()
-    .refine(
-      (d) => {
-        const today = new Date().toLocaleDateString('en-CA');
-        return d <= today;
-      },
-      'order date must not be in the future',
-    ),
+    .date(),
 
   // Contracted rate at purchase time — optional, treasury-only (e.g. 6.5 for IPCA+ 6.5%)
   contractedRate: z
@@ -109,13 +101,6 @@ export const updateOrderSchema = z.object({
   orderDate: z
     .string()
     .date()
-    .refine(
-      (d) => {
-        const today = new Date().toLocaleDateString('en-CA');
-        return d <= today;
-      },
-      'order date must not be in the future',
-    )
     .optional(),
 
   // Pass null to clear a previously recorded rate

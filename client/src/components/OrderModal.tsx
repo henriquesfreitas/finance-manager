@@ -11,6 +11,16 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import {
   Table,
   TableBody,
   TableCell,
@@ -26,6 +36,7 @@ import type { InvestmentListItem } from '@/types/investment';
 import type { OrderListItem } from '@/types/order';
 import { calculateSellTotalInvested, calculateSellProfit } from '@/lib/investment-calculator';
 import { formatQuantity } from '@/lib/utils';
+import { getInitialBillsLanguage } from '@/i18n/bills';
 
 // ─── Validation schemas ───────────────────────────────────────────────────────
 
@@ -33,14 +44,7 @@ const orderSchema = z.object({
   type: z.enum(['BUY', 'SELL', 'BONUS', 'SPLIT']),
   quantity: z.number().positive('Quantity must be greater than 0'),
   price: z.number().min(0, 'Price must be 0 or greater'),
-  orderDate: z.date().refine(
-    (d) => {
-      const inputDate = d.toLocaleDateString('en-CA');
-      const today = new Date().toLocaleDateString('en-CA');
-      return inputDate <= today;
-    },
-    { message: 'Order date must not be in the future' },
-  ),
+  orderDate: z.date(),
   contractedRate: z.number().positive('Rate must be greater than 0').nullable().optional(),
 }).refine(
   (data) => data.type === 'SPLIT' || data.price > 0,
@@ -53,14 +57,7 @@ const editOrderSchema = z.object({
   type: z.enum(['BUY', 'SELL', 'BONUS', 'SPLIT']),
   quantity: z.number().positive('Quantity must be greater than 0'),
   price: z.number().min(0, 'Price must be 0 or greater'),
-  orderDate: z.date().refine(
-    (d) => {
-      const inputDate = d.toLocaleDateString('en-CA');
-      const today = new Date().toLocaleDateString('en-CA');
-      return inputDate <= today;
-    },
-    { message: 'Order date must not be in the future' },
-  ),
+  orderDate: z.date(),
   contractedRate: z.number().positive('Rate must be greater than 0').nullable().optional(),
   averagePriceAtSell: z.number().positive('PM must be greater than 0').nullable().optional(),
 }).refine(
@@ -88,12 +85,69 @@ function todayISOString(): string {
   return `${year}-${month}-${day}`;
 }
 
+/** Returns true when the selected order date is strictly after today in local timezone. */
+function isFutureOrderDate(date: Date): boolean {
+  return date.toLocaleDateString('en-CA') > todayISOString();
+}
+
 /**
  * Formats an "YYYY-MM-DD" order date as dd/MM/yyyy (pt-BR).
  * Appends T12:00:00 to avoid timezone off-by-one when constructing Date from date-only strings.
  */
 function formatOrderDate(dateStr: string): string {
   return new Date(`${dateStr}T12:00:00`).toLocaleDateString('pt-BR');
+}
+
+interface FutureOrderDateConfirmDialogProps {
+  date: Date | null;
+  isPending: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}
+
+/**
+ * Confirmation alert shown when the user saves an order dated in the future.
+ */
+function FutureOrderDateConfirmDialog({
+  date,
+  isPending,
+  onCancel,
+  onConfirm,
+}: FutureOrderDateConfirmDialogProps): React.JSX.Element {
+  const language = getInitialBillsLanguage();
+  const formattedDate = date ? formatOrderDate(date.toLocaleDateString('en-CA')) : '';
+  const copy = language === 'pt'
+    ? {
+        title: 'Data da ordem está no futuro',
+        description: `A data selecionada (${formattedDate}) está no futuro. Deseja prosseguir mesmo assim?`,
+        cancel: 'Cancelar',
+        confirm: 'Prosseguir mesmo assim',
+      }
+    : {
+        title: 'Order date is in the future',
+        description: `The selected order date (${formattedDate}) is in the future. Do you want to proceed anyway?`,
+        cancel: 'Cancel',
+        confirm: 'Proceed anyway',
+      };
+
+  return (
+    <AlertDialog open={date !== null} onOpenChange={(open) => { if (!open && !isPending) onCancel(); }}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{copy.title}</AlertDialogTitle>
+          <AlertDialogDescription>{copy.description}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={isPending} onClick={onCancel}>
+            {copy.cancel}
+          </AlertDialogCancel>
+          <AlertDialogAction disabled={isPending} onClick={onConfirm}>
+            {copy.confirm}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
 }
 
 /** Computes the order total from decimal string fields. */
@@ -125,6 +179,7 @@ interface OrderFormProps {
 function OrderForm({ investmentId, isTreasury, onSuccess }: OrderFormProps): React.JSX.Element {
   const createOrder = useCreateOrder(investmentId);
   const [totalInvested, setTotalInvested] = React.useState<string>('');
+  const [pendingFutureOrder, setPendingFutureOrder] = React.useState<OrderFormValues | null>(null);
 
   const {
     register,
@@ -163,7 +218,7 @@ function OrderForm({ investmentId, isTreasury, onSuccess }: OrderFormProps): Rea
     }
   }, [isTreasury, totalInvested, quantity, setValue]);
 
-  function onSubmit(values: OrderFormValues): void {
+  function submitOrder(values: OrderFormValues): void {
     // SPLIT orders don't have a price — force it to 0
     const payload = values.type === 'SPLIT' ? { ...values, price: 0 } : values;
     // Sanitize contractedRate: NaN (empty input) → undefined (don't send)
@@ -191,6 +246,21 @@ function OrderForm({ investmentId, isTreasury, onSuccess }: OrderFormProps): Rea
         toast.error(error.message);
       },
     });
+  }
+
+  function onSubmit(values: OrderFormValues): void {
+    if (isFutureOrderDate(values.orderDate)) {
+      setPendingFutureOrder(values);
+      return;
+    }
+    submitOrder(values);
+  }
+
+  function handleConfirmFutureOrder(): void {
+    if (!pendingFutureOrder) return;
+    const values = pendingFutureOrder;
+    setPendingFutureOrder(null);
+    submitOrder(values);
   }
 
   return (
@@ -319,7 +389,6 @@ function OrderForm({ investmentId, isTreasury, onSuccess }: OrderFormProps): Rea
             <Input
               id="order-date"
               type="date"
-              max={todayISOString()}
               aria-invalid={!!errors.orderDate}
               value={field.value instanceof Date ? field.value.toISOString().slice(0, 10) : ''}
               onChange={(e) =>
@@ -340,6 +409,12 @@ function OrderForm({ investmentId, isTreasury, onSuccess }: OrderFormProps): Rea
       <Button type="submit" disabled={createOrder.isPending}>
         {createOrder.isPending ? 'Adding…' : 'Add Order'}
       </Button>
+      <FutureOrderDateConfirmDialog
+        date={pendingFutureOrder?.orderDate ?? null}
+        isPending={createOrder.isPending}
+        onCancel={() => setPendingFutureOrder(null)}
+        onConfirm={handleConfirmFutureOrder}
+      />
     </form>
   );
 }
@@ -362,6 +437,7 @@ function EditOrderRow({
   onSaved,
 }: EditOrderRowProps): React.JSX.Element {
   const updateOrder = useUpdateOrder(investmentId);
+  const [pendingFutureEdit, setPendingFutureEdit] = React.useState<EditOrderFormValues | null>(null);
 
   const {
     register,
@@ -389,7 +465,7 @@ function EditOrderRow({
 
   const selectedType = watch('type');
 
-  function onSubmit(values: EditOrderFormValues): void {
+  function submitEdit(values: EditOrderFormValues): void {
     // Sanitize contractedRate: NaN → undefined
     const contractedRate =
       values.contractedRate != null && !Number.isNaN(values.contractedRate)
@@ -416,6 +492,21 @@ function EditOrderRow({
         },
       },
     );
+  }
+
+  function onSubmit(values: EditOrderFormValues): void {
+    if (isFutureOrderDate(values.orderDate)) {
+      setPendingFutureEdit(values);
+      return;
+    }
+    submitEdit(values);
+  }
+
+  function handleConfirmFutureEdit(): void {
+    if (!pendingFutureEdit) return;
+    const values = pendingFutureEdit;
+    setPendingFutureEdit(null);
+    submitEdit(values);
   }
 
   return (
@@ -458,7 +549,6 @@ function EditOrderRow({
                 render={({ field }) => (
                   <Input
                     type="date"
-                    max={todayISOString()}
                     aria-label="Order date"
                     aria-invalid={!!errors.orderDate}
                     value={field.value instanceof Date ? field.value.toISOString().slice(0, 10) : ''}
@@ -565,6 +655,12 @@ function EditOrderRow({
               <X className="h-4 w-4 text-muted-foreground" />
             </Button>
           </div>
+          <FutureOrderDateConfirmDialog
+            date={pendingFutureEdit?.orderDate ?? null}
+            isPending={updateOrder.isPending}
+            onCancel={() => setPendingFutureEdit(null)}
+            onConfirm={handleConfirmFutureEdit}
+          />
         </form>
       </TableCell>
     </TableRow>

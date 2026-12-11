@@ -24,6 +24,7 @@ For the database tables, columns, relationships, indexes, and enums, see [`DATAB
 - A SELL records `averagePriceAtSell` as a snapshot of the weighted average at creation. A caller-supplied value may override the computed snapshot; users may edit it later. Older SELL orders may have no snapshot. BUY, BONUS, and SPLIT orders do not use this field.
 - A recorded SELL's invested amount is quantity × `averagePriceAtSell`; its realized profit or loss is sale proceeds minus that amount. If the snapshot is absent, these derived values are unavailable.
 - `contractedRate` is optional purchase-time information for treasury orders; it is not used to compute the stock-style weighted average.
+- Future order dates are allowed (e.g., scheduled corporate redemptions). The UI alerts the user and asks for confirmation before creating or updating an order with a date after today.
 
 ## Portfolio values
 
