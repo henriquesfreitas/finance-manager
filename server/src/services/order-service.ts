@@ -15,6 +15,8 @@ function toOrderRecord(record: {
   quantity: { toString(): string };
   price: { toString(): string };
   contractedRate?: { toString(): string } | null;
+  code?: string | null;
+  maturityDate?: Date | null;
   averagePriceAtSell?: { toString(): string } | null;
   orderDate: Date;
   createdAt: Date;
@@ -27,6 +29,8 @@ function toOrderRecord(record: {
     quantity: record.quantity.toString(),
     price: record.price.toString(),
     contractedRate: record.contractedRate ? record.contractedRate.toString() : null,
+    code: record.code ?? null,
+    maturityDate: record.maturityDate ? record.maturityDate.toISOString().slice(0, 10) : null,
     averagePriceAtSell: record.averagePriceAtSell ? record.averagePriceAtSell.toString() : null,
     // orderDate is stored as date-only; slice to YYYY-MM-DD
     orderDate: record.orderDate.toISOString().slice(0, 10),
@@ -64,6 +68,7 @@ export function createOrderService(db: PrismaClient) {
         const first = Object.values(validation.errors)[0]?.[0] ?? 'Invalid input';
         throw new Error(first);
       }
+      const validated = validation.data;
 
       // 2. Verify investment exists and is not archived
       const investment = await db.investment.findUnique({ where: { id: investmentId } });
@@ -77,7 +82,7 @@ export function createOrderService(db: PrismaClient) {
       // 3. For SELL orders: fetch existing orders, validate against current position,
       //    and snapshot the current weighted average price (preço médio).
       let averagePriceAtSell: number | null = null;
-      if (input.type === 'SELL') {
+      if (validated.type === 'SELL') {
         const existingOrders = await db.order.findMany({
           where: { investmentId },
           orderBy: [{ orderDate: 'asc' }, { createdAt: 'asc' }],
@@ -91,37 +96,41 @@ export function createOrderService(db: PrismaClient) {
 
         const currentPosition = calculator.computePosition(entries);
 
-        if (input.quantity > currentPosition.quantity) {
+        if (validated.quantity > currentPosition.quantity) {
           throw new Error(
-            `Sell quantity (${input.quantity}) exceeds available position (${currentPosition.quantity})`,
+            `Sell quantity (${validated.quantity}) exceeds available position (${currentPosition.quantity})`,
           );
         }
 
         // Auto-populate PM snapshot — use caller-supplied value if provided, otherwise computed
-        averagePriceAtSell = input.averagePriceAtSell ?? currentPosition.averagePrice;
+        averagePriceAtSell = validated.averagePriceAtSell ?? currentPosition.averagePrice;
       }
 
       // 4. Persist the new order
       await db.order.create({
         data: {
           investmentId,
-          type: input.type,
-          quantity: input.quantity,
-          price: input.price,
-          contractedRate: input.contractedRate ?? null,
+          type: validated.type,
+          quantity: validated.quantity,
+          price: validated.price,
+          contractedRate: validated.contractedRate ?? null,
+          code: validated.code ?? null,
+          maturityDate: validated.maturityDate
+            ? new Date(`${validated.maturityDate}T12:00:00.000Z`)
+            : null,
           averagePriceAtSell,
           // Prisma expects a DateTime for @db.Date fields; noon UTC avoids TZ drift
-          orderDate: new Date(`${input.orderDate}T12:00:00.000Z`),
+          orderDate: new Date(`${validated.orderDate}T12:00:00.000Z`),
         },
       });
 
       // A target buy quantity represents the remaining quantity intended for
       // future BUY orders. Consume it after each BUY and never let it go below
       // zero. Other order types do not affect this target.
-      if (input.type === 'BUY' && investment.targetBuyQuantity !== null) {
+      if (validated.type === 'BUY' && investment.targetBuyQuantity !== null) {
         const remainingTargetBuyQuantity = Math.max(
           0,
-          investment.targetBuyQuantity.toNumber() - input.quantity,
+          investment.targetBuyQuantity.toNumber() - validated.quantity,
         );
 
         await db.investment.update({
@@ -131,10 +140,10 @@ export function createOrderService(db: PrismaClient) {
       }
 
       // Consume the remaining planned sell quantity only when a SELL is recorded.
-      if (input.type === 'SELL' && investment.targetSellQuantity !== null) {
+      if (validated.type === 'SELL' && investment.targetSellQuantity !== null) {
         const remainingTargetSellQuantity = Math.max(
           0,
-          investment.targetSellQuantity.toNumber() - input.quantity,
+          investment.targetSellQuantity.toNumber() - validated.quantity,
         );
 
         await db.investment.update({
@@ -178,8 +187,9 @@ export function createOrderService(db: PrismaClient) {
 
     /**
      * Fetches all orders across all investments, enriched with the display name.
-     * For STOCK investments this is the ticker (e.g. "ITUB3").
+     * For FIXED_INCOME investments this is displayName (e.g. "CDB Banco Inter DI").
      * For TREASURY investments this is the product short name (e.g. "IPCA+ 2026").
+     * For STOCK investments this is the ticker (e.g. "ITUB3").
      * Sorted by orderDate DESC then createdAt DESC (latest first).
      */
     async listAllOrders(): Promise<OrderWithTicker[]> {
@@ -188,6 +198,7 @@ export function createOrderService(db: PrismaClient) {
           investment: {
             select: {
               ticker: true,
+              displayName: true,
               sector: true,
               treasuryProduct: { select: { name: true } },
             },
@@ -198,8 +209,7 @@ export function createOrderService(db: PrismaClient) {
 
       return orders.map((o) => ({
         ...toOrderRecord(o),
-        // Treasury investments show the product short name; stocks show the ticker
-        ticker: o.investment.treasuryProduct?.name ?? o.investment.ticker,
+        ticker: o.investment.displayName ?? o.investment.treasuryProduct?.name ?? o.investment.ticker,
         sector: o.investment.sector,
       }));
     },
@@ -252,6 +262,12 @@ export function createOrderService(db: PrismaClient) {
           ...(validation.data.quantity !== undefined && { quantity: validation.data.quantity }),
           ...(validation.data.price !== undefined && { price: validation.data.price }),
           ...(validation.data.contractedRate !== undefined && { contractedRate: validation.data.contractedRate }),
+          ...(validation.data.code !== undefined && { code: validation.data.code }),
+          ...(validation.data.maturityDate !== undefined && {
+            maturityDate: validation.data.maturityDate
+              ? new Date(`${validation.data.maturityDate}T12:00:00.000Z`)
+              : null,
+          }),
           ...(validation.data.averagePriceAtSell !== undefined && { averagePriceAtSell: validation.data.averagePriceAtSell }),
           ...(validation.data.orderDate !== undefined && {
             orderDate: new Date(`${validation.data.orderDate}T12:00:00.000Z`),
@@ -289,6 +305,10 @@ export function createOrderService(db: PrismaClient) {
                 quantity: order.quantity,
                 price: order.price,
                 orderDate: order.orderDate,
+                contractedRate: order.contractedRate,
+                averagePriceAtSell: order.averagePriceAtSell,
+                code: order.code,
+                maturityDate: order.maturityDate,
               },
             });
             throw new Error(

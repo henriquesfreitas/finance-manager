@@ -12,6 +12,7 @@ import { PortfolioAllocationDialog } from '@/components/PortfolioAllocationDialo
 import { useActiveInvestments, useArchivedInvestments } from '@/hooks/useInvestments';
 import { useAuth } from '@/contexts/auth-context';
 import type { InvestmentListItem } from '@/types/investment';
+import { getInvestmentDisplayName } from '@/lib/investment-helpers';
 import { ThemeToggle } from '@/components/ThemeToggle';
 
 /**
@@ -93,7 +94,7 @@ export function HomePage(): React.JSX.Element {
 
   function handleOpenTickerModal(investment: InvestmentListItem): void {
     setCommentInvestmentId(investment.id);
-    setCommentTicker(investment.ticker);
+    setCommentTicker(getInvestmentDisplayName(investment));
     setCommentSector(investment.sector);
     setCommentRecommendation(investment.recommendation);
     setCommentModalOpen(true);
@@ -149,7 +150,7 @@ export function HomePage(): React.JSX.Element {
             investments={investments}
             onSelect={(investment) => handleTickerClick(
               investment.id,
-              investment.ticker,
+              getInvestmentDisplayName(investment),
               investment.sector,
               investment.recommendation,
             )}
@@ -329,6 +330,7 @@ function TickerSearch({ investments, onSelect }: TickerSearchProps): React.JSX.E
   const results = normalizedSearch
     ? investments.filter((investment) => [
         investment.ticker,
+        investment.displayName ?? '',
         investment.sector ?? '',
         investment.treasuryProductName ?? '',
       ].some((value) => value.toLocaleLowerCase().includes(normalizedSearch))).slice(0, 8)
@@ -384,10 +386,10 @@ function TickerSearch({ investments, onSelect }: TickerSearchProps): React.JSX.E
               onClick={() => selectInvestment(investment)}
               className="flex w-full flex-col rounded-sm px-3 py-2 text-left hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
             >
-              <span className="text-sm font-semibold">{investment.ticker}</span>
-              {(investment.treasuryProductName || investment.sector) && (
+              <span className="text-sm font-semibold">{getInvestmentDisplayName(investment)}</span>
+              {(investment.sector || investment.treasuryProductName) && (
                 <span className="text-xs text-muted-foreground">
-                  {investment.treasuryProductName ?? investment.sector}
+                  {investment.sector ?? investment.treasuryProductName}
                 </span>
               )}
             </button>

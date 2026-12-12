@@ -2,9 +2,13 @@ import type { PrismaClient } from '../generated/prisma/client.js';
 import { fetchQuotes, resolveYahooSymbol } from './yahoo-finance-quote-service.js';
 import { fetchRawPriceHistory, type PriceHistoryRange } from '../lib/yahoo-finance-wrapper.js';
 import { createWeightedAverageCalculator } from './weighted-average-calculator.js';
+import { FIXED_INCOME_SECTOR_BY_TYPE } from '../validators/investment-validator.js';
 import type {
+  AssetType,
   CreateInvestmentInput,
   CreateTreasuryInvestmentInput,
+  CreateFixedIncomeInvestmentInput,
+  FixedIncomeType,
   UpdateTargetPricesInput,
   UpdateInvestmentRecommendationInput,
   UpdateCurrentValueInput,
@@ -19,7 +23,7 @@ const calculator = createWeightedAverageCalculator();
 type InvestmentRow = {
   id: string;
   ticker: string;
-  type: 'STOCK' | 'TREASURY';
+  type: AssetType;
   sector: string | null;
   archivedAt: Date | null;
   targetSellPrice?: { toString(): string } | null;
@@ -28,6 +32,8 @@ type InvestmentRow = {
   targetSellQuantity?: { toString(): string } | null;
   recommendation?: number | null;
   currentValue?: { toString(): string } | null;
+  displayName?: string | null;
+  fixedIncomeType?: FixedIncomeType | null;
   treasuryProductId: string | null;
   treasuryProduct?: { name: string } | null;
   createdAt: Date;
@@ -68,11 +74,35 @@ function toRecord(row: InvestmentRow): InvestmentRecord {
     targetSellQuantity: row.targetSellQuantity ? row.targetSellQuantity.toString() : null,
     recommendation: row.recommendation ?? null,
     currentValue: row.currentValue ? row.currentValue.toString() : null,
+    displayName: row.displayName ?? null,
+    fixedIncomeType: row.fixedIncomeType ?? null,
     treasuryProductId: row.treasuryProductId,
     treasuryProductName: row.treasuryProduct?.name ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
+}
+
+/**
+ * Derives a deterministic URL-safe uppercase slug from fixedIncomeType + displayName
+ * when the caller does not provide an explicit ticker (e.g. "CDB Banco Inter DI" -> "CDB-BANCO-INTER-DI").
+ */
+function slugifyFixedIncomeTicker(fixedIncomeType: FixedIncomeType, displayName: string): string {
+  const base = displayName
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+
+  const prefixed =
+    base === fixedIncomeType || base.startsWith(`${fixedIncomeType}-`)
+      ? base
+      : base.length > 0
+        ? `${fixedIncomeType}-${base}`
+        : fixedIncomeType;
+
+  return prefixed.slice(0, 40).replace(/-+$/, '') || fixedIncomeType;
 }
 
 /** Computes the position from order rows and serialises to Decimal strings. */
@@ -90,9 +120,9 @@ function computeSerializedPosition(orders: InvestmentWithOrders['orders']): Comp
 }
 
 /**
- * Investment service (v3) — supports both STOCK and TREASURY asset types.
- * STOCK investments use Yahoo Finance for live quotes.
- * TREASURY investments use a manually-entered currentValue instead.
+ * Investment service (v3) — supports STOCK, TREASURY, and FIXED_INCOME asset types.
+ * STOCK investments (including ETF Renda Fixa) use Yahoo Finance for live quotes.
+ * TREASURY and FIXED_INCOME investments use a manually-entered currentValue instead.
  *
  * @example
  *   const svc = createInvestmentService(prisma);
@@ -119,7 +149,7 @@ export function createInvestmentService(db: PrismaClient) {
     /**
      * Creates a new TREASURY investment from a treasury product catalog entry.
      * Uses the product's slug as the ticker (unique, URL-safe).
-     * Sector is set to "Renda Fixa" automatically.
+     * Sector is set to "Renda Fixa — Tesouro" automatically.
      * Throws 404 when product not found, 409 when already registered.
      */
     async createTreasuryInvestment(data: CreateTreasuryInvestmentInput): Promise<InvestmentRecord> {
@@ -136,7 +166,7 @@ export function createInvestmentService(db: PrismaClient) {
       const record = await db.investment.create({
         data: {
           ticker: product.slug,
-          sector: 'Renda Fixa',
+          sector: 'Renda Fixa — Tesouro',
           type: 'TREASURY',
           treasuryProductId: product.id,
         },
@@ -146,9 +176,39 @@ export function createInvestmentService(db: PrismaClient) {
     },
 
     /**
+     * Creates a new FIXED_INCOME investment (CDB, LCI, LCA, Debênture).
+     * Uses caller-supplied ticker or derives a deterministic slug from fixedIncomeType + displayName.
+     * Throws 409-friendly error when the derived/provided ticker is already registered.
+     */
+    async createFixedIncomeInvestment(
+      data: CreateFixedIncomeInvestmentInput,
+    ): Promise<InvestmentRecord> {
+      const ticker = data.ticker
+        ? data.ticker.trim().toUpperCase()
+        : slugifyFixedIncomeTicker(data.fixedIncomeType, data.displayName);
+
+      const existing = await db.investment.findUnique({ where: { ticker } });
+      if (existing) {
+        throw new Error(`"${data.displayName}" (${ticker}) is already registered`);
+      }
+
+      const record = await db.investment.create({
+        data: {
+          ticker,
+          displayName: data.displayName,
+          fixedIncomeType: data.fixedIncomeType,
+          type: 'FIXED_INCOME',
+          sector: FIXED_INCOME_SECTOR_BY_TYPE[data.fixedIncomeType],
+        },
+        include: { treasuryProduct: { select: { name: true } } },
+      });
+      return toRecord(record);
+    },
+
+    /**
      * Returns all active (non-archived) investments enriched with computed
      * positions. STOCK investments get live Yahoo Finance quotes;
-     * TREASURY investments get null quotes (they use currentValue instead).
+     * TREASURY and FIXED_INCOME investments get null quotes (they use currentValue instead).
      */
     async listActiveInvestments(): Promise<EnrichedInvestment[]> {
       const rows = await db.investment.findMany({
@@ -158,7 +218,7 @@ export function createInvestmentService(db: PrismaClient) {
       });
       if (rows.length === 0) return [];
 
-      // Only fetch quotes for STOCK investments — Treasury has no Yahoo ticker.
+      // Only fetch quotes for STOCK investments — non-STOCK assets have no Yahoo ticker.
       const stockTickers = rows
         .filter((r) => r.type === 'STOCK')
         .map((r) => r.ticker);

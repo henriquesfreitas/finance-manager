@@ -5,6 +5,7 @@ import {
   validateUpdateSectorInput,
   validateUpdateTargetPricesInput,
   validateCreateTreasuryInvestmentInput,
+  validateCreateFixedIncomeInvestmentInput,
   validateUpdateCurrentValueInput,
   validateUpdateInvestmentRecommendationInput,
 } from '../validators/investment-validator.js';
@@ -12,10 +13,11 @@ import { prisma } from '../lib/prisma-client.js';
 
 /**
  * Creates and returns the investments router (v3).
- * Supports both STOCK and TREASURY asset types.
+ * Supports STOCK, TREASURY, and FIXED_INCOME asset types.
  * Creation is dispatched by the `type` field in the request body:
- *   - type: "STOCK"    → requires ticker + sector
- *   - type: "TREASURY" → requires treasuryProductId
+ *   - type: "STOCK"        → requires ticker + sector
+ *   - type: "TREASURY"     → requires treasuryProductId
+ *   - type: "FIXED_INCOME" → requires fixedIncomeType + displayName (+ optional ticker)
  *
  * @example
  *   app.use('/api', createInvestmentRouter());
@@ -65,8 +67,8 @@ export function createInvestmentRouter(): Router {
     res.json(investments);
   });
 
-  // POST /api/investments — create a STOCK or TREASURY investment
-  // Body must include `type: "STOCK" | "TREASURY"` to select the creation path.
+  // POST /api/investments — create a STOCK, TREASURY, or FIXED_INCOME investment
+  // Body must include `type: "STOCK" | "TREASURY" | "FIXED_INCOME"` to select the creation path.
   router.post('/investments', async (req: Request, res: Response) => {
     const { type } = req.body as { type?: unknown };
 
@@ -89,6 +91,25 @@ export function createInvestmentRouter(): Router {
             res.status(409).json({ error: err.message });
             return;
           }
+        }
+        throw err;
+      }
+      return;
+    }
+
+    if (type === 'FIXED_INCOME') {
+      const validation = validateCreateFixedIncomeInvestmentInput(req.body);
+      if (!validation.success) {
+        res.status(400).json({ error: 'Validation failed', details: validation.errors });
+        return;
+      }
+      try {
+        const investment = await service.createFixedIncomeInvestment(validation.data);
+        res.status(201).json(investment);
+      } catch (err) {
+        if (err instanceof Error && err.message.includes('already registered')) {
+          res.status(409).json({ error: err.message });
+          return;
         }
         throw err;
       }
@@ -161,7 +182,7 @@ export function createInvestmentRouter(): Router {
     }
   });
 
-  // PATCH /api/investments/:id/current-value — update manual current value (TREASURY)
+  // PATCH /api/investments/:id/current-value — update manual current value (TREASURY / FIXED_INCOME)
   router.patch('/investments/:id/current-value', async (req: Request, res: Response) => {
     const id = req.params['id'] as string;
     const validation = validateUpdateCurrentValueInput(req.body);

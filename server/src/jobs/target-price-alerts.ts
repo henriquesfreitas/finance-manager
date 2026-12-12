@@ -166,6 +166,7 @@ async function run(): Promise<void> {
       },
       select: {
         ticker: true,
+        displayName: true,
         type: true,
         targetSellPrice: true,
         targetBuyPrice: true,
@@ -184,7 +185,9 @@ async function run(): Promise<void> {
 
     const alerts = findReachedTargetAlerts(
       rows.map((row) => ({
-        ticker: row.type === 'TREASURY' && row.treasuryProduct ? row.treasuryProduct.name : row.ticker,
+        ticker: row.type !== 'STOCK'
+          ? (row.displayName ?? row.treasuryProduct?.name ?? row.ticker)
+          : row.ticker,
         // Quotes are keyed by ticker/slug, so retain stock tickers as their lookup key.
         type: row.type,
         currentValue: row.currentValue?.toNumber() ?? null,

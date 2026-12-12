@@ -355,3 +355,89 @@ describe('validateUpdateCurrentValueInput', () => {
     expect(result.errors['currentValue']).toBeDefined();
   });
 });
+
+
+import { validateCreateFixedIncomeInvestmentInput } from '../validators/investment-validator.js';
+
+describe('Renda Fixa sub-sectors', () => {
+  it.each([
+    'Renda Fixa — Tesouro',
+    'Renda Fixa — CDB',
+    'Renda Fixa — LCI',
+    'Renda Fixa — LCA',
+    'Renda Fixa — Debênture',
+    'Renda Fixa — ETF',
+  ])('accepts %s when updating sector', (sector) => {
+    expect(validateUpdateSectorInput({ sector })).toEqual({
+      success: true,
+      data: { sector },
+    });
+  });
+
+  it('accepts Renda Fixa — ETF when creating a stock/ETF investment', () => {
+    const result = validateCreateInvestmentInput({ ticker: 'GPCA11', sector: 'Renda Fixa — ETF' });
+    expect(result.success).toBe(true);
+  });
+
+  it('rejects legacy generic Renda Fixa sector when creating a new stock', () => {
+    const result = validateCreateInvestmentInput({ ticker: 'GPCA11', sector: 'Renda Fixa' });
+    expect(result.success).toBe(false);
+  });
+});
+
+describe('validateCreateFixedIncomeInvestmentInput', () => {
+  it.each(['CDB', 'LCI', 'LCA', 'DEBENTURE'] as const)(
+    'accepts valid fixed income input for %s without custom ticker',
+    (fixedIncomeType) => {
+      const result = validateCreateFixedIncomeInvestmentInput({
+        fixedIncomeType,
+        displayName: `  ${fixedIncomeType} Banco Inter DI  `,
+      });
+      expect(result.success).toBe(true);
+      if (!result.success) return;
+      expect(result.data).toEqual({
+        fixedIncomeType,
+        displayName: `${fixedIncomeType} Banco Inter DI`,
+        ticker: undefined,
+      });
+    },
+  );
+
+  it('accepts and uppercases a custom ticker', () => {
+    const result = validateCreateFixedIncomeInvestmentInput({
+      fixedIncomeType: 'DEBENTURE',
+      displayName: 'Debênture Petrobras',
+      ticker: ' petr17 ',
+    });
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.data.ticker).toBe('PETR17');
+  });
+
+  it('treats blank ticker as omitted', () => {
+    const result = validateCreateFixedIncomeInvestmentInput({
+      fixedIncomeType: 'CDB',
+      displayName: 'CDB Banco Inter DI',
+      ticker: '   ',
+    });
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.data.ticker).toBeUndefined();
+  });
+
+  it('rejects invalid fixedIncomeType, empty displayName, and invalid ticker chars', () => {
+    expect(validateCreateFixedIncomeInvestmentInput({
+      fixedIncomeType: 'INVALID',
+      displayName: 'Test',
+    }).success).toBe(false);
+    expect(validateCreateFixedIncomeInvestmentInput({
+      fixedIncomeType: 'CDB',
+      displayName: '   ',
+    }).success).toBe(false);
+    expect(validateCreateFixedIncomeInvestmentInput({
+      fixedIncomeType: 'CDB',
+      displayName: 'CDB Inter',
+      ticker: 'BAD TICKER!',
+    }).success).toBe(false);
+  });
+});

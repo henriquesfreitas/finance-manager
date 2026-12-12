@@ -59,6 +59,10 @@ export function createOrder(
     // Convert Date → "YYYY-MM-DD" using local timezone to avoid UTC off-by-one
     orderDate: toLocalDateString(data.orderDate),
     ...(data.contractedRate !== undefined && { contractedRate: data.contractedRate }),
+    ...(data.code !== undefined && { code: data.code }),
+    ...(data.maturityDate !== undefined && {
+      maturityDate: data.maturityDate ? toLocalDateString(data.maturityDate) : null,
+    }),
   };
 
   return request<ComputedPosition>(`/api/investments/${investmentId}/orders`, {
@@ -100,6 +104,10 @@ export function updateOrder(
       orderDate: toLocalDateString(data.orderDate),
     }),
     ...(data.contractedRate !== undefined && { contractedRate: data.contractedRate }),
+    ...(data.code !== undefined && { code: data.code }),
+    ...(data.maturityDate !== undefined && {
+      maturityDate: data.maturityDate ? toLocalDateString(data.maturityDate) : null,
+    }),
     ...(data.averagePriceAtSell !== undefined && { averagePriceAtSell: data.averagePriceAtSell }),
   };
 

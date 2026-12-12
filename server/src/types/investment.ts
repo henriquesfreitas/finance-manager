@@ -8,8 +8,11 @@
  * See order.ts for ComputedPosition, EnrichedInvestment, and ArchivedInvestment.
  */
 
-/** Discriminates between equity/stock assets and government bonds. */
-export type AssetType = 'STOCK' | 'TREASURY';
+/** Discriminates between equity/stock assets, government bonds, and private fixed-income assets. */
+export type AssetType = 'STOCK' | 'TREASURY' | 'FIXED_INCOME';
+
+/** Subtype for private fixed-income investments (type = FIXED_INCOME). */
+export type FixedIncomeType = 'CDB' | 'LCI' | 'LCA' | 'DEBENTURE';
 
 /**
  * Investment as stored in the database (all fields serialised).
@@ -37,10 +40,15 @@ export interface InvestmentRecord {
   /** User-assigned ticker recommendation from 1 (lowest) to 5 (best). */
   recommendation: number | null;
   /**
-   * Manually-entered current value for non-STOCK assets (e.g. Tesouro Direto).
+   * Manually-entered current value for non-STOCK assets (Tesouro Direto and Fixed Income).
+   * For TREASURY and DEBENTURE this is the unit price; for CDB/LCI/LCA it is the total current value.
    * Null when not set — UI shows N/A. Stored as Decimal string, e.g. "30882.59000000".
    */
   currentValue: string | null;
+  /** Human-readable name for FIXED_INCOME investments (e.g. "CDB Banco Inter DI"). */
+  displayName: string | null;
+  /** Subtype for FIXED_INCOME investments. Null for STOCK and TREASURY. */
+  fixedIncomeType: FixedIncomeType | null;
   /** FK to treasury_products; only set when type = TREASURY. */
   treasuryProductId: string | null;
   /** Display name from the treasury product catalog. Null for STOCK investments. */
@@ -66,7 +74,7 @@ export interface MarketQuote {
  * Validated input for creating a new stock investment.
  */
 export interface CreateInvestmentInput {
-  /** Trimmed, uppercased; 1–10 chars; letters, digits, dots, and hyphens. */
+  /** Trimmed, uppercased; 1–20 chars; letters, digits, dots, and hyphens. */
   ticker: string;
   /** Must be one of the allowed sectors from INVESTMENT_SECTORS. */
   sector: string;
@@ -81,6 +89,15 @@ export interface CreateTreasuryInvestmentInput {
 }
 
 /**
+ * Validated input for creating a new fixed-income investment (CDB, LCI, LCA, Debênture).
+ */
+export interface CreateFixedIncomeInvestmentInput {
+  fixedIncomeType: FixedIncomeType;
+  displayName: string;
+  ticker?: string | undefined;
+}
+
+/**
  * A treasury product from the catalog table.
  */
 export interface TreasuryProductRecord {
@@ -92,7 +109,7 @@ export interface TreasuryProductRecord {
 
 /**
  * Validated input for updating the manual current value of an investment.
- * Used by non-STOCK assets (e.g. Tesouro Direto) that don't have a live quote.
+ * Used by non-STOCK assets (Tesouro Direto and Fixed Income) that don't have a live quote.
  */
 export interface UpdateCurrentValueInput {
   /** Positive number or null to clear. */

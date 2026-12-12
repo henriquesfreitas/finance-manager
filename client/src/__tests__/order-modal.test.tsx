@@ -157,3 +157,114 @@ describe('OrderModal future order date confirmation', () => {
     expect(payload.data.orderDate.toLocaleDateString('en-CA')).toBe('2099-12-15');
   });
 });
+
+describe('OrderModal fixed income flows', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.setItem('bills_language', 'en');
+  });
+
+  const cdbInvestment: InvestmentListItem = {
+    ...mockInvestment,
+    id: 'inv-cdb',
+    ticker: 'CDB-BANCO-INTER-DI',
+    displayName: 'CDB Banco Inter DI',
+    type: 'FIXED_INCOME',
+    fixedIncomeType: 'CDB',
+    sector: 'Renda Fixa — CDB',
+    currentValue: '5500',
+    position: { quantity: '5015', averagePrice: '1' },
+  };
+
+  const debentureInvestment: InvestmentListItem = {
+    ...mockInvestment,
+    id: 'inv-deb',
+    ticker: 'PETR17',
+    displayName: 'Debênture Petrobras',
+    type: 'FIXED_INCOME',
+    fixedIncomeType: 'DEBENTURE',
+    sector: 'Renda Fixa — Debênture',
+    currentValue: '1050',
+    position: { quantity: '2', averagePrice: '1000' },
+  };
+
+  it('submits a principal-based CDB BUY with code, contractedRate, and maturityDate', async () => {
+    const user = userEvent.setup();
+    render(
+      <OrderModal
+        open={true}
+        onOpenChange={vi.fn()}
+        investment={cdbInvestment}
+        onOpenTicker={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole('heading', { name: 'CDB Banco Inter DI' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'BONUS' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'SPLIT' })).not.toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('Amount Invested (R$)'), '2000');
+    await user.type(screen.getByLabelText(/Code \/ Código/i), 'cdb52675207');
+    await user.type(screen.getByLabelText(/Contracted Rate/i), '100');
+    await user.type(screen.getByLabelText(/Maturity Date/i), '2028-05-02');
+    await user.click(screen.getByRole('button', { name: 'Add Order' }));
+
+    expect(createOrderMutate).toHaveBeenCalledTimes(1);
+    const [payload] = createOrderMutate.mock.calls[0];
+    expect(payload.type).toBe('BUY');
+    expect(payload.quantity).toBe(2000);
+    expect(payload.price).toBe(1);
+    expect(payload.code).toBe('CDB52675207');
+    expect(payload.contractedRate).toBe(100);
+    expect(payload.maturityDate.toLocaleDateString('en-CA')).toBe('2028-05-02');
+  });
+
+  it('submits a principal-based CDB SELL deriving price = received / redeemedPrincipal', async () => {
+    const user = userEvent.setup();
+    render(
+      <OrderModal
+        open={true}
+        onOpenChange={vi.fn()}
+        investment={cdbInvestment}
+        onOpenTicker={vi.fn()}
+      />,
+    );
+
+    await user.selectOptions(screen.getByLabelText('Type'), 'SELL');
+    await user.type(screen.getByLabelText('Redeemed Principal (R$)'), '2000');
+    await user.type(screen.getByLabelText('Amount Received (R$)'), '2400');
+    await user.type(screen.getByLabelText(/Code \/ Código/i), 'cdb52675207');
+    await user.click(screen.getByRole('button', { name: 'Add Order' }));
+
+    expect(createOrderMutate).toHaveBeenCalledTimes(1);
+    const [payload] = createOrderMutate.mock.calls[0];
+    expect(payload.type).toBe('SELL');
+    expect(payload.quantity).toBe(2000);
+    expect(payload.price).toBeCloseTo(1.2);
+    expect(payload.code).toBe('CDB52675207');
+  });
+
+  it('submits a unit-based Debênture BUY deriving unit price from Total Invested / Quantity', async () => {
+    const user = userEvent.setup();
+    render(
+      <OrderModal
+        open={true}
+        onOpenChange={vi.fn()}
+        investment={debentureInvestment}
+        onOpenTicker={vi.fn()}
+      />,
+    );
+
+    await user.type(screen.getByLabelText('Quantity'), '2');
+    await user.type(screen.getByLabelText('Total Invested (R$)'), '2100');
+    await user.type(screen.getByLabelText(/Code \/ Código/i), 'petr17');
+    await user.click(screen.getByRole('button', { name: 'Add Order' }));
+
+    expect(createOrderMutate).toHaveBeenCalledTimes(1);
+    const [payload] = createOrderMutate.mock.calls[0];
+    expect(payload.type).toBe('BUY');
+    expect(payload.quantity).toBe(2);
+    expect(payload.price).toBeCloseTo(1050);
+    expect(payload.code).toBe('PETR17');
+  });
+});

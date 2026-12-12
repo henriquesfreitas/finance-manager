@@ -14,6 +14,10 @@ function makeOrderRow(overrides: Partial<{
   type: string;
   quantity: number;
   price: number;
+  code: string | null;
+  maturityDate: Date | null;
+  contractedRate: number | null;
+  averagePriceAtSell: number | null;
   orderDate: Date;
   createdAt: Date;
   updatedAt: Date;
@@ -25,6 +29,10 @@ function makeOrderRow(overrides: Partial<{
     type: overrides.type ?? 'BUY',
     quantity: makeDecimal(overrides.quantity ?? 100),
     price: makeDecimal(overrides.price ?? 28.35),
+    code: overrides.code ?? null,
+    maturityDate: overrides.maturityDate ?? null,
+    contractedRate: overrides.contractedRate == null ? null : makeDecimal(overrides.contractedRate),
+    averagePriceAtSell: overrides.averagePriceAtSell == null ? null : makeDecimal(overrides.averagePriceAtSell),
     orderDate: overrides.orderDate ?? now,
     createdAt: overrides.createdAt ?? now,
     updatedAt: overrides.updatedAt ?? now,
@@ -385,6 +393,39 @@ describe('createOrder', () => {
       }),
     ).rejects.toThrow();
   });
+
+  it('persists code and maturityDate and preserves exact remaining principal on partial CDB redemption', async () => {
+    const investment = makeInvestmentRow({ ticker: 'CDB-BANCO-INTER-DI' });
+    const buy1 = makeOrderRow({ id: 'o1', type: 'BUY', quantity: 2000, price: 1, code: 'CDB52675207' });
+    const buy2 = makeOrderRow({ id: 'o2', type: 'BUY', quantity: 3015, price: 1, code: 'CDB426AJJJ3' });
+    const sell1 = makeOrderRow({ id: 'o3', type: 'SELL', quantity: 2000, price: 1.2, code: 'CDB52675207' });
+    const orderCreate = vi.fn().mockResolvedValue(sell1);
+    const db = makeFakePrisma({
+      investmentFindUnique: vi.fn().mockResolvedValue(investment),
+      orderCreate,
+      orderFindMany: vi.fn()
+        .mockResolvedValueOnce([buy1, buy2])
+        .mockResolvedValueOnce([buy1, buy2, sell1]),
+    });
+
+    const result = await createOrderService(db).createOrder('inv-1', {
+      type: 'SELL',
+      quantity: 2000,
+      price: 1.2,
+      orderDate: '2026-05-02',
+      code: ' cdb52675207 ',
+      maturityDate: '2028-05-02',
+    });
+
+    const createCall = orderCreate.mock.calls[0]?.[0] as {
+      data: { code: string; maturityDate: Date; averagePriceAtSell: number };
+    };
+    expect(createCall.data.code).toBe('CDB52675207');
+    expect(createCall.data.maturityDate.toISOString().slice(0, 10)).toBe('2028-05-02');
+    expect(createCall.data.averagePriceAtSell).toBeCloseTo(1);
+    expect(result.quantity).toBe('3015');
+    expect(result.averagePrice).toBe('1');
+  });
 });
 
 // ─── listOrders ─────────────────────────────────────────────────────────────
@@ -421,25 +462,38 @@ describe('listOrders', () => {
 describe('listAllOrders', () => {
   it('returns orders enriched with ticker from investment', async () => {
     const orderWithInvestment = {
-      ...makeOrderRow(),
-      investment: { ticker: 'PETR4', sector: 'Petróleo e Gás', treasuryProduct: null },
+      ...makeOrderRow({ code: 'CDB52675207', maturityDate: new Date('2028-05-02T12:00:00Z') }),
+      investment: { ticker: 'PETR4', displayName: null, sector: 'Petróleo e Gás', treasuryProduct: null },
+    };
+    const fixedIncomeOrder = {
+      ...makeOrderRow({ id: 'order-2', code: 'CDB52675207' }),
+      investment: {
+        ticker: 'CDB-BANCO-INTER-DI',
+        displayName: 'CDB Banco Inter DI',
+        sector: 'Renda Fixa — CDB',
+        treasuryProduct: null,
+      },
     };
     const db = makeFakePrisma({
-      orderFindMany: vi.fn().mockResolvedValue([orderWithInvestment]),
+      orderFindMany: vi.fn().mockResolvedValue([orderWithInvestment, fixedIncomeOrder]),
     });
 
     const svc = createOrderService(db);
     const result = await svc.listAllOrders();
 
-    expect(result).toHaveLength(1);
+    expect(result).toHaveLength(2);
     expect(result[0]?.ticker).toBe('PETR4');
     expect(result[0]?.sector).toBe('Petróleo e Gás');
+    expect(result[0]?.code).toBe('CDB52675207');
+    expect(result[0]?.maturityDate).toBe('2028-05-02');
+    expect(result[1]?.ticker).toBe('CDB Banco Inter DI');
     expect(db.order.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         include: {
           investment: {
             select: {
               ticker: true,
+              displayName: true,
               sector: true,
               treasuryProduct: { select: { name: true } },
             },
@@ -525,5 +579,35 @@ describe('updateOrder', () => {
 
     // Should have been called twice: once for the update, once for the rollback
     expect(orderUpdate).toHaveBeenCalledTimes(2);
+  });
+
+  it('updates and clears code and maturityDate', async () => {
+    const investment = makeInvestmentRow();
+    const existingOrder = makeOrderRow({
+      quantity: 2000,
+      price: 1,
+      code: 'CDB52675207',
+      maturityDate: new Date('2028-05-02T12:00:00Z'),
+    });
+    const orderUpdate = vi.fn().mockResolvedValue(existingOrder);
+    const db = makeFakePrisma({
+      investmentFindUnique: vi.fn().mockResolvedValue(investment),
+      orderFindUnique: vi.fn().mockResolvedValue(existingOrder),
+      orderUpdate,
+      orderFindMany: vi.fn().mockResolvedValue([existingOrder]),
+    });
+
+    await createOrderService(db).updateOrder('inv-1', 'order-1', {
+      code: '',
+      maturityDate: null,
+    });
+
+    expect(orderUpdate).toHaveBeenCalledWith({
+      where: { id: 'order-1' },
+      data: {
+        code: null,
+        maturityDate: null,
+      },
+    });
   });
 });

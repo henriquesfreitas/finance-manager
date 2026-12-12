@@ -1,5 +1,6 @@
 import type {
   ArchivedInvestmentItem,
+  FixedIncomeType,
   InvestmentListItem,
   InvestmentRecord,
   MarketQuote,
@@ -159,6 +160,31 @@ export function createTreasuryInvestment(treasuryProductId: string): Promise<Inv
   return request<InvestmentRecord>('/api/investments', {
     method: 'POST',
     body: JSON.stringify({ type: 'TREASURY', treasuryProductId }),
+  });
+}
+
+/** Payload for creating a new FIXED_INCOME investment (CDB, LCI, LCA, Debênture). */
+export interface CreateFixedIncomeInvestmentPayload {
+  fixedIncomeType: FixedIncomeType;
+  displayName: string;
+  ticker?: string;
+}
+
+/**
+ * Creates a new FIXED_INCOME investment (CDB, LCI, LCA, or Debênture).
+ * POST /api/investments (type: "FIXED_INCOME")
+ */
+export function createFixedIncomeInvestment(
+  payload: CreateFixedIncomeInvestmentPayload,
+): Promise<InvestmentRecord> {
+  return request<InvestmentRecord>('/api/investments', {
+    method: 'POST',
+    body: JSON.stringify({
+      type: 'FIXED_INCOME',
+      fixedIncomeType: payload.fixedIncomeType,
+      displayName: payload.displayName,
+      ...(payload.ticker ? { ticker: payload.ticker } : {}),
+    }),
   });
 }
 

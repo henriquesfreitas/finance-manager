@@ -13,12 +13,18 @@ import { Button } from '@/components/ui/button';
 import type { InvestmentListItem } from '@/types/investment';
 import {
   calculateTotalInvested,
-  calculateCurrentTotal,
   calculateProfit,
   calculateTotalVariation,
   calculatePortfolioWeight,
   calculatePortfolioWeightByInvested,
 } from '@/lib/investment-calculator';
+import {
+  getInvestmentCurrentTotal,
+  getInvestmentDisplayName,
+  getInvestmentUnitPrice,
+  isManualPriceAsset,
+  isPrincipalBasedFixedIncome,
+} from '@/lib/investment-helpers';
 import { EditablePriceCell } from '@/components/EditablePriceCell';
 import { useUpdateTargetPrices, useUpdateCurrentValue } from '@/hooks/useInvestments';
 import { toast } from 'sonner';
@@ -167,12 +173,9 @@ export function InvestmentTable({
   // This gives an accurate picture even when some assets have no live price.
   const portfolioCurrentTotal = investments.reduce<number>((acc, inv) => {
     const qty = parseFloat(inv.position.quantity);
-    const price = inv.type === 'TREASURY'
-      ? (inv.currentValue !== null ? parseFloat(inv.currentValue) : null)
-      : (inv.quote?.currentPrice ?? null);
     const avg = parseFloat(inv.position.averagePrice);
-    const current = calculateCurrentTotal(qty, price);
-    // Fall back to totalInvested when current price is unavailable
+    const current = getInvestmentCurrentTotal(inv);
+    // Fall back to totalInvested when current price/value is unavailable
     return acc + (current !== null ? current : calculateTotalInvested(qty, avg));
   }, 0);
 
@@ -534,9 +537,7 @@ function BuyPlanTable({
       && Number.isFinite(Number(investment.targetBuyQuantity))
       && Number(investment.targetBuyQuantity) > 0)
     .map((investment) => {
-      const currentPrice = investment.type === 'TREASURY'
-        ? (investment.currentValue !== null ? parseFloat(investment.currentValue) : null)
-        : (investment.quote?.currentPrice ?? null);
+      const currentPrice = getInvestmentUnitPrice(investment);
       const buyQuantity = Number(investment.targetBuyQuantity);
 
       return {
@@ -580,12 +581,10 @@ function BuyPlanTable({
                   <button
                     type="button"
                     onClick={() => onTickerClick(investment.id, investment.ticker, investment.sector, investment.recommendation)}
-                    aria-label={`View comments for ${investment.treasuryProductName ?? investment.ticker}`}
+                    aria-label={`View comments for ${getInvestmentDisplayName(investment)}`}
                     className={`cursor-pointer text-left underline-offset-2 hover:underline focus-visible:outline-none focus-visible:underline ${getRecommendationColorClass(investment.recommendation)}`}
                   >
-                    {investment.type === 'TREASURY' && investment.treasuryProductName
-                      ? investment.treasuryProductName
-                      : investment.ticker}
+                    {getInvestmentDisplayName(investment)}
                   </button>
                 </TableCell>
                 <TableCell className="text-right">
@@ -634,12 +633,10 @@ function BuyPlanTable({
               <button
                 type="button"
                 onClick={() => onTickerClick(investment.id, investment.ticker, investment.sector, investment.recommendation)}
-                aria-label={`View comments for ${investment.treasuryProductName ?? investment.ticker}`}
+                aria-label={`View comments for ${getInvestmentDisplayName(investment)}`}
                 className={`text-left underline-offset-2 hover:underline focus-visible:outline-none focus-visible:underline ${getRecommendationColorClass(investment.recommendation)}`}
               >
-                {investment.type === 'TREASURY' && investment.treasuryProductName
-                  ? investment.treasuryProductName
-                  : investment.ticker}
+                {getInvestmentDisplayName(investment)}
               </button>
             </h3>
             {investment.sector && <p className="mt-0.5 text-xs text-muted-foreground">{investment.sector}</p>}
@@ -682,9 +679,7 @@ function SellPlanTable({
       && Number.isFinite(Number(investment.targetSellQuantity))
       && Number(investment.targetSellQuantity) > 0)
     .map((investment) => {
-      const currentPrice = investment.type === 'TREASURY'
-        ? (investment.currentValue !== null ? parseFloat(investment.currentValue) : null)
-        : (investment.quote?.currentPrice ?? null);
+      const currentPrice = getInvestmentUnitPrice(investment);
       const sellQuantity = Number(investment.targetSellQuantity);
 
       return {
@@ -727,12 +722,10 @@ function SellPlanTable({
                   <button
                     type="button"
                     onClick={() => onTickerClick(investment.id, investment.ticker, investment.sector, investment.recommendation)}
-                    aria-label={`View comments for ${investment.treasuryProductName ?? investment.ticker}`}
+                    aria-label={`View comments for ${getInvestmentDisplayName(investment)}`}
                     className={`cursor-pointer text-left underline-offset-2 hover:underline focus-visible:outline-none focus-visible:underline ${getRecommendationColorClass(investment.recommendation)}`}
                   >
-                    {investment.type === 'TREASURY' && investment.treasuryProductName
-                      ? investment.treasuryProductName
-                      : investment.ticker}
+                    {getInvestmentDisplayName(investment)}
                   </button>
                 </TableCell>
                 <TableCell className="text-right">
@@ -776,12 +769,10 @@ function SellPlanTable({
               <button
                 type="button"
                 onClick={() => onTickerClick(investment.id, investment.ticker, investment.sector, investment.recommendation)}
-                aria-label={`View comments for ${investment.treasuryProductName ?? investment.ticker}`}
+                aria-label={`View comments for ${getInvestmentDisplayName(investment)}`}
                 className={`text-left underline-offset-2 hover:underline focus-visible:outline-none focus-visible:underline ${getRecommendationColorClass(investment.recommendation)}`}
               >
-                {investment.type === 'TREASURY' && investment.treasuryProductName
-                  ? investment.treasuryProductName
-                  : investment.ticker}
+                {getInvestmentDisplayName(investment)}
               </button>
             </h3>
             <div className="mt-3 grid grid-cols-2 gap-x-3 gap-y-3 border-t pt-3">
@@ -922,12 +913,12 @@ function getSortValue(
 ): number | string | null {
   const quantity = parseFloat(investment.position.quantity);
   const noOrders = quantity === 0;
+  const isManual = isManualPriceAsset(investment);
+  const isPrincipal = isPrincipalBasedFixedIncome(investment);
   const averagePrice = parseFloat(investment.position.averagePrice);
-  const currentPrice = investment.type === 'TREASURY'
-    ? (investment.currentValue !== null ? parseFloat(investment.currentValue) : null)
-    : (investment.quote?.currentPrice ?? null);
+  const currentPrice = getInvestmentUnitPrice(investment);
   const totalInvested = noOrders ? null : calculateTotalInvested(quantity, averagePrice);
-  const currentTotal = noOrders ? null : calculateCurrentTotal(quantity, currentPrice);
+  const currentTotal = noOrders ? null : getInvestmentCurrentTotal(investment);
   const profit = totalInvested === null ? null : calculateProfit(currentTotal, totalInvested);
   const totalVariation = totalInvested === null ? null : calculateTotalVariation(profit, totalInvested);
   const positionValue = currentTotal ?? totalInvested;
@@ -937,18 +928,16 @@ function getSortValue(
 
   switch (sortKey) {
     case 'ticker':
-      return investment.type === 'TREASURY' && investment.treasuryProductName
-        ? investment.treasuryProductName
-        : investment.ticker;
+      return getInvestmentDisplayName(investment);
     case 'sector': return investment.sector;
-    case 'quantity': return noOrders ? null : quantity;
-    case 'averagePrice': return noOrders || investment.type === 'TREASURY' ? null : averagePrice;
+    case 'quantity': return noOrders || isPrincipal ? null : quantity;
+    case 'averagePrice': return noOrders || isManual ? null : averagePrice;
     case 'currentPrice': return currentPrice;
     case 'targetSellPrice': return investment.targetSellPrice === null ? null : parseFloat(investment.targetSellPrice);
     case 'targetBuyPrice': return investment.targetBuyPrice === null ? null : parseFloat(investment.targetBuyPrice);
     case 'targetBuyQuantity': return investment.targetBuyQuantity == null ? null : parseFloat(investment.targetBuyQuantity);
     case 'targetSellQuantity': return investment.targetSellQuantity == null ? null : parseFloat(investment.targetSellQuantity);
-    case 'dailyChangePercent': return noOrders || investment.type === 'TREASURY' ? null : investment.quote?.dailyChangePercent ?? null;
+    case 'dailyChangePercent': return noOrders || isManual ? null : investment.quote?.dailyChangePercent ?? null;
     case 'totalInvested': return totalInvested;
     case 'currentTotal': return currentTotal;
     case 'profit': return profit;
@@ -976,18 +965,14 @@ function InvestmentRow({ investment, pricesLoading = false, portfolioCurrentTota
   const { mutate: saveTargetPrices, isPending: isSavingTargets } = useUpdateTargetPrices();
   const { mutate: saveCurrentValue, isPending: isSavingCurrentValue } = useUpdateCurrentValue();
 
-  const isTreasury = investment.type === 'TREASURY';
-  const quoteIsLoading = pricesLoading && !isTreasury && investment.quote === null;
+  const isManual = isManualPriceAsset(investment);
+  const isPrincipal = isPrincipalBasedFixedIncome(investment);
+  const quoteIsLoading = pricesLoading && !isManual && investment.quote === null;
 
   const quantity = parseFloat(investment.position.quantity);
   const averagePrice = parseFloat(investment.position.averagePrice);
 
-  // For TREASURY: use manually-entered currentValue as the current price.
-  // For STOCK: use live Yahoo Finance quote.
-  const currentPrice = isTreasury
-    ? (investment.currentValue !== null ? parseFloat(investment.currentValue) : null)
-    : (investment.quote?.currentPrice ?? null);
-
+  const currentPrice = getInvestmentUnitPrice(investment);
   const dailyChangePercent = investment.quote?.dailyChangePercent ?? null;
 
   // Parse stored target prices (Decimal strings) to numbers for comparison/display
@@ -1021,8 +1006,8 @@ function InvestmentRow({ investment, pricesLoading = false, portfolioCurrentTota
 
   const totalInvested = noOrders ? 0 : calculateTotalInvested(quantity, averagePrice);
 
-  // Market-dependent fields are null when price is unavailable
-  const currentTotal = noOrders ? 0 : calculateCurrentTotal(quantity, currentPrice);
+  // Market-dependent fields are null when price/value is unavailable
+  const currentTotal = noOrders ? 0 : getInvestmentCurrentTotal(investment);
   const profit = noOrders ? 0 : calculateProfit(currentTotal, totalInvested);
   const totalVariation = noOrders ? 0 : calculateTotalVariation(profit, totalInvested);
 
@@ -1045,10 +1030,7 @@ function InvestmentRow({ investment, pricesLoading = false, portfolioCurrentTota
       ? `By invested: ${formatPortfolioPercent(portfolioWeightByInvested)}`
       : 'By invested: N/A';
 
-  // Display label: treasury uses the full product name; stocks use the ticker
-  const displayLabel = isTreasury && investment.treasuryProductName
-    ? investment.treasuryProductName
-    : investment.ticker;
+  const displayLabel = getInvestmentDisplayName(investment);
 
   function handleSellTargetSave(value: number | null): void {
     saveTargetPrices(
@@ -1105,20 +1087,20 @@ function InvestmentRow({ investment, pricesLoading = false, portfolioCurrentTota
           : <span className="text-muted-foreground">—</span>}
       </TableCell>
       <TableCell className="text-right">
-        {noOrders
+        {noOrders || isPrincipal
           ? <span className="text-muted-foreground">—</span>
           : <span title={formatQuantity(quantity)}>{formatCompactQuantity(quantity)}</span>}
       </TableCell>
       <TableCell className="text-right">
-        {noOrders
-          ? <span className="text-muted-foreground">—</span>
-          : isTreasury
+        {noOrders || isManual
           ? <span className="text-muted-foreground">—</span>
           : formatCurrency(averagePrice)}
       </TableCell>
-      {/* Current Price: editable for TREASURY, read-only live quote for STOCK */}
+      {/* Current Price: dash for principal-based fixed income, editable for TREASURY/DEBENTURE, live quote for STOCK */}
       <TableCell className="text-right">
-        {isTreasury ? (
+        {isPrincipal ? (
+          <span className="text-muted-foreground">—</span>
+        ) : isManual ? (
           <EditablePriceCell
             value={investment.currentValue !== null ? parseFloat(investment.currentValue) : null}
             onSave={handleCurrentValueSave}
@@ -1134,8 +1116,8 @@ function InvestmentRow({ investment, pricesLoading = false, portfolioCurrentTota
         )}
       </TableCell>
       {/* Daily Change %: only meaningful for STOCK */}
-      <TableCell className={`text-right ${!isTreasury && !noOrders && dailyChangePercent !== null ? profitColorClass(dailyChangePercent) : 'text-muted-foreground'}`}>
-        {isTreasury || noOrders
+      <TableCell className={`text-right ${!isManual && !noOrders && dailyChangePercent !== null ? profitColorClass(dailyChangePercent) : 'text-muted-foreground'}`}>
+        {isManual || noOrders
           ? '—'
           : quoteIsLoading
             ? <span className="animate-pulse text-muted-foreground">Loading…</span>
@@ -1187,13 +1169,22 @@ function InvestmentRow({ investment, pricesLoading = false, portfolioCurrentTota
           : formatCurrency(totalInvested)}
       </TableCell>
       <TableCell className="text-right">
-        {noOrders
-          ? <span className="text-muted-foreground">—</span>
-          : quoteIsLoading
-            ? <span className="animate-pulse text-muted-foreground">Loading…</span>
-            : currentTotal !== null
-            ? formatCurrency(currentTotal)
-            : <span className="text-muted-foreground">N/A</span>}
+        {noOrders ? (
+          <span className="text-muted-foreground">—</span>
+        ) : isPrincipal ? (
+          <EditablePriceCell
+            value={investment.currentValue !== null ? parseFloat(investment.currentValue) : null}
+            onSave={handleCurrentValueSave}
+            isPending={isSavingCurrentValue}
+            ariaLabel={`Edit Current Total for ${displayLabel}`}
+          />
+        ) : quoteIsLoading ? (
+          <span className="animate-pulse text-muted-foreground">Loading…</span>
+        ) : currentTotal !== null ? (
+          formatCurrency(currentTotal)
+        ) : (
+          <span className="text-muted-foreground">N/A</span>
+        )}
       </TableCell>
       <TableCell className={`text-right ${noOrders ? 'text-muted-foreground' : profitColorClass(profit)}`}>
         {noOrders
@@ -1265,17 +1256,16 @@ function CompactInvestmentRow({
   onTickerClick,
 }: Pick<InvestmentRowProps, 'investment' | 'pricesLoading' | 'portfolioCurrentTotal' | 'onTickerClick'>): React.JSX.Element {
   const { mutate: saveTargetPrices, isPending: isSavingTargets } = useUpdateTargetPrices();
-  const isTreasury = investment.type === 'TREASURY';
+  const isManual = isManualPriceAsset(investment);
+  const isPrincipal = isPrincipalBasedFixedIncome(investment);
   const noOrders = hasNoOrders(investment);
-  const quoteIsLoading = pricesLoading && !isTreasury && investment.quote === null;
+  const quoteIsLoading = pricesLoading && !isManual && investment.quote === null;
   const quantity = parseFloat(investment.position.quantity);
   const averagePrice = parseFloat(investment.position.averagePrice);
-  const currentPrice = isTreasury
-    ? (investment.currentValue !== null ? parseFloat(investment.currentValue) : null)
-    : (investment.quote?.currentPrice ?? null);
+  const currentPrice = getInvestmentUnitPrice(investment);
   const dailyChangePercent = investment.quote?.dailyChangePercent ?? null;
   const totalInvested = noOrders ? 0 : calculateTotalInvested(quantity, averagePrice);
-  const currentTotal = noOrders ? 0 : calculateCurrentTotal(quantity, currentPrice);
+  const currentTotal = noOrders ? 0 : getInvestmentCurrentTotal(investment);
   const profit = noOrders ? 0 : calculateProfit(currentTotal, totalInvested);
   const totalVariation = noOrders ? 0 : calculateTotalVariation(profit, totalInvested);
   const positionValueForWeight = noOrders
@@ -1284,9 +1274,7 @@ function CompactInvestmentRow({
   const portfolioWeight = noOrders
     ? null
     : calculatePortfolioWeight(positionValueForWeight, portfolioCurrentTotal);
-  const displayLabel = isTreasury && investment.treasuryProductName
-    ? investment.treasuryProductName
-    : investment.ticker;
+  const displayLabel = getInvestmentDisplayName(investment);
 
   function saveTarget(field: 'targetBuyQuantity' | 'targetSellQuantity', value: number | null): void {
     saveTargetPrices({ id: investment.id, [field]: value }, {
@@ -1308,7 +1296,7 @@ function CompactInvestmentRow({
       </TableCell>
       <TableCell>{investment.sector ?? <span className="text-muted-foreground">—</span>}</TableCell>
       <TableCell className="text-right">
-        {noOrders ? <span className="text-muted-foreground">—</span> : <span title={formatQuantity(quantity)}>{formatCompactQuantity(quantity)}</span>}
+        {noOrders || isPrincipal ? <span className="text-muted-foreground">—</span> : <span title={formatQuantity(quantity)}>{formatCompactQuantity(quantity)}</span>}
       </TableCell>
       <TableCell className="text-right">
         <EditablePriceCell
@@ -1331,15 +1319,17 @@ function CompactInvestmentRow({
         />
       </TableCell>
       <TableCell className="text-right">
-        {noOrders || isTreasury ? <span className="text-muted-foreground">—</span> : formatCurrency(averagePrice)}
+        {noOrders || isManual ? <span className="text-muted-foreground">—</span> : formatCurrency(averagePrice)}
       </TableCell>
       <TableCell className="text-right">
-        {quoteIsLoading
-          ? <span className="animate-pulse text-muted-foreground">Loading…</span>
-          : currentPrice !== null ? formatCurrency(currentPrice) : <span className="text-muted-foreground">N/A</span>}
+        {isPrincipal
+          ? <span className="text-muted-foreground">—</span>
+          : quoteIsLoading
+            ? <span className="animate-pulse text-muted-foreground">Loading…</span>
+            : currentPrice !== null ? formatCurrency(currentPrice) : <span className="text-muted-foreground">N/A</span>}
       </TableCell>
-      <TableCell className={`text-right ${!isTreasury && !noOrders && dailyChangePercent !== null ? profitColorClass(dailyChangePercent) : 'text-muted-foreground'}`}>
-        {isTreasury || noOrders
+      <TableCell className={`text-right ${!isManual && !noOrders && dailyChangePercent !== null ? profitColorClass(dailyChangePercent) : 'text-muted-foreground'}`}>
+        {isManual || noOrders
           ? '—'
           : quoteIsLoading
             ? <span className="animate-pulse text-muted-foreground">Loading…</span>
@@ -1367,26 +1357,30 @@ function CompactInvestmentRow({
 function MobileInvestmentCard({ investment, pricesLoading = false, portfolioCurrentTotal, onAddOrder, onArchive, onTickerClick }: InvestmentRowProps): React.JSX.Element {
   const { mutate: saveTargetPrices, isPending: isSavingTargets } = useUpdateTargetPrices();
   const { mutate: saveCurrentValue, isPending: isSavingCurrentValue } = useUpdateCurrentValue();
-  const isTreasury = investment.type === 'TREASURY';
-  const quoteIsLoading = pricesLoading && !isTreasury && investment.quote === null;
+  const isManual = isManualPriceAsset(investment);
+  const isPrincipal = isPrincipalBasedFixedIncome(investment);
+  const quoteIsLoading = pricesLoading && !isManual && investment.quote === null;
   const noOrders = hasNoOrders(investment);
   const quantity = parseFloat(investment.position.quantity);
   const averagePrice = parseFloat(investment.position.averagePrice);
-  const currentPrice = isTreasury
-    ? (investment.currentValue !== null ? parseFloat(investment.currentValue) : null)
-    : (investment.quote?.currentPrice ?? null);
+  const currentPrice = getInvestmentUnitPrice(investment);
   const totalInvested = noOrders ? 0 : calculateTotalInvested(quantity, averagePrice);
-  const currentTotal = noOrders ? 0 : calculateCurrentTotal(quantity, currentPrice);
+  const currentTotal = noOrders ? 0 : getInvestmentCurrentTotal(investment);
   const profit = noOrders ? 0 : calculateProfit(currentTotal, totalInvested);
   const totalVariation = noOrders ? 0 : calculateTotalVariation(profit, totalInvested);
-  const displayLabel = isTreasury && investment.treasuryProductName
-    ? investment.treasuryProductName
-    : investment.ticker;
+  const displayLabel = getInvestmentDisplayName(investment);
 
   function saveTarget(field: 'targetSellPrice' | 'targetBuyPrice' | 'targetBuyQuantity' | 'targetSellQuantity', value: number | null): void {
     saveTargetPrices({ id: investment.id, [field]: value }, {
       onError: () => toast.error(`Failed to save ${field} for ${displayLabel}`),
     });
+  }
+
+  function handleCurrentValueSave(value: number | null): void {
+    saveCurrentValue(
+      { id: investment.id, currentValue: value },
+      { onError: () => toast.error(`Failed to save Current Value for ${displayLabel}`) },
+    );
   }
 
   return (
@@ -1426,9 +1420,37 @@ function MobileInvestmentCard({ investment, pricesLoading = false, portfolioCurr
       </div>
 
       <div className="mt-4 grid grid-cols-2 gap-x-3 gap-y-3 border-t pt-3">
-        <MobileMetric label="Quantity" value={noOrders ? '—' : formatQuantity(quantity)} />
-        <MobileMetric label="Price now" value={quoteIsLoading ? 'Loading…' : currentPrice === null ? 'N/A' : formatCurrency(currentPrice)} />
-        <MobileMetric label="Position value" value={noOrders ? '—' : quoteIsLoading ? 'Loading…' : currentTotal !== null ? formatCurrency(currentTotal) : 'N/A'} />
+        <MobileMetric label="Quantity" value={noOrders || isPrincipal ? '—' : formatQuantity(quantity)} />
+        {isManual && !isPrincipal ? (
+          <div className="min-w-0">
+            <div className="text-xs text-muted-foreground">Price now</div>
+            <div className="mt-0.5 font-semibold tabular-nums">
+              <EditablePriceCell
+                value={investment.currentValue !== null ? Number(investment.currentValue) : null}
+                onSave={handleCurrentValueSave}
+                isPending={isSavingCurrentValue}
+                ariaLabel={`Edit Current Value for ${displayLabel}`}
+              />
+            </div>
+          </div>
+        ) : (
+          <MobileMetric label="Price now" value={isPrincipal ? '—' : quoteIsLoading ? 'Loading…' : currentPrice === null ? 'N/A' : formatCurrency(currentPrice)} />
+        )}
+        {isPrincipal && !noOrders ? (
+          <div className="min-w-0">
+            <div className="text-xs text-muted-foreground">Current total</div>
+            <div className="mt-0.5 font-semibold tabular-nums">
+              <EditablePriceCell
+                value={investment.currentValue !== null ? Number(investment.currentValue) : null}
+                onSave={handleCurrentValueSave}
+                isPending={isSavingCurrentValue}
+                ariaLabel={`Edit Current Total for ${displayLabel}`}
+              />
+            </div>
+          </div>
+        ) : (
+          <MobileMetric label="Position value" value={noOrders ? '—' : quoteIsLoading ? 'Loading…' : currentTotal !== null ? formatCurrency(currentTotal) : 'N/A'} />
+        )}
         <MobileMetric
           label="Profit"
           value={noOrders ? '—' : quoteIsLoading ? 'Loading…' : profit !== null ? formatCurrency(profit) : 'N/A'}
@@ -1439,7 +1461,7 @@ function MobileInvestmentCard({ investment, pricesLoading = false, portfolioCurr
       <details className="mt-3 border-t pt-2 text-sm">
         <summary className="cursor-pointer py-1 font-medium text-primary">More details and targets</summary>
         <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-3">
-          <MobileMetric label="Average price" value={noOrders || isTreasury ? '—' : formatCurrency(averagePrice)} />
+          <MobileMetric label="Average price" value={noOrders || isManual ? '—' : formatCurrency(averagePrice)} />
           <MobileMetric label="Variation" value={noOrders ? '—' : quoteIsLoading ? 'Loading…' : totalVariation !== null ? formatPercent(totalVariation) : 'N/A'} valueClassName={noOrders || quoteIsLoading ? '' : profitColorClass(totalVariation)} />
           <div className="grid gap-1">
             <span className="text-xs text-muted-foreground">Target sell</span>
@@ -1481,14 +1503,14 @@ function MobileInvestmentCard({ investment, pricesLoading = false, portfolioCurr
               ariaLabel={`Edit Target Sell Quantity for ${displayLabel}`}
             />
           </div>
-          {isTreasury && (
+          {isManual && (
             <div className="grid gap-1">
-              <span className="text-xs text-muted-foreground">Current value</span>
+              <span className="text-xs text-muted-foreground">{isPrincipal ? 'Current total' : 'Current value'}</span>
               <EditablePriceCell
                 value={investment.currentValue !== null ? Number(investment.currentValue) : null}
-                onSave={(value) => saveCurrentValue({ id: investment.id, currentValue: value }, { onError: () => toast.error(`Failed to save Current Value for ${displayLabel}`) })}
+                onSave={handleCurrentValueSave}
                 isPending={isSavingCurrentValue}
-                ariaLabel={`Edit Current Value for ${displayLabel}`}
+                ariaLabel={isPrincipal ? `Edit Current Total for ${displayLabel}` : `Edit Current Value for ${displayLabel}`}
               />
             </div>
           )}

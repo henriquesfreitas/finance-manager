@@ -132,4 +132,55 @@ describe('PortfolioAllocationDialog', () => {
     expect(screen.getByText('No investment value available.')).toBeInTheDocument();
     expect(screen.getByText('No investment value available after planned buys and sells.')).toBeInTheDocument();
   });
+
+  it('groups TREASURY, FIXED_INCOME, and Renda Fixa — ETF under Renda Fixa and breaks down by sub-sector', async () => {
+    const user = userEvent.setup();
+    render(<PortfolioAllocationDialog investments={[
+      makeInvestment('1', 'TESOURO-IPCA-2026', 'Renda Fixa — Tesouro', {
+        type: 'TREASURY',
+        currentValue: '100',
+        position: { quantity: '2', averagePrice: '90' },
+        quote: null,
+      }),
+      makeInvestment('2', 'CDB-BANCO-INTER-DI', 'Renda Fixa — CDB', {
+        type: 'FIXED_INCOME',
+        displayName: 'CDB Banco Inter DI',
+        fixedIncomeType: 'CDB',
+        currentValue: '550',
+        position: { quantity: '500', averagePrice: '1' },
+        quote: null,
+      }),
+      makeInvestment('3', 'PETR17', 'Renda Fixa — Debênture', {
+        type: 'FIXED_INCOME',
+        displayName: 'Debênture Petrobras',
+        fixedIncomeType: 'DEBENTURE',
+        currentValue: '125',
+        position: { quantity: '2', averagePrice: '100' },
+        quote: null,
+      }),
+      makeInvestment('4', 'GPCA11', 'Renda Fixa — ETF', {
+        type: 'STOCK',
+        position: { quantity: '10', averagePrice: '10' },
+        quote: { currentPrice: 10, dailyChangePercent: 0 },
+      }),
+    ]} />);
+
+    await user.click(screen.getByRole('button', { name: 'Portfolio Allocation' }));
+
+    // 200 (Tesouro) + 550 (CDB total) + 250 (Debênture 2*125) + 100 (ETF 10*10) = 1100
+    const currentList = screen.getByRole('list', { name: 'Current allocation by asset type' });
+    expect(currentList).toHaveTextContent('Renda Fixa');
+    expect(currentList).toHaveTextContent('R$ 1.100,00');
+    expect(currentList).not.toHaveTextContent('ETF');
+
+    await user.click(screen.getByRole('button', { name: /Renda Fixa:.*Show sector breakdown/ }));
+
+    const sectors = screen.getByRole('list', { name: 'Renda Fixa sector allocation' });
+    expect(within(sectors).getByText('Renda Fixa — CDB')).toBeInTheDocument();
+    expect(within(sectors).getByText('Renda Fixa — Debênture')).toBeInTheDocument();
+    expect(within(sectors).getByText('Renda Fixa — Tesouro')).toBeInTheDocument();
+    expect(within(sectors).getByText('Renda Fixa — ETF')).toBeInTheDocument();
+    expect(sectors).toHaveTextContent('R$ 550,00');
+    expect(sectors).toHaveTextContent('50.0%');
+  });
 });

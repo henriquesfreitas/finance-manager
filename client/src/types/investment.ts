@@ -3,8 +3,11 @@
  * Mirror the shapes the server returns over the API.
  */
 
-/** Discriminates between equity/stock assets and government bonds. */
-export type AssetType = 'STOCK' | 'TREASURY';
+/** Discriminates between equity/stock assets, government bonds, and private fixed-income assets. */
+export type AssetType = 'STOCK' | 'TREASURY' | 'FIXED_INCOME';
+
+/** Subtype for private fixed-income investments (type = FIXED_INCOME). */
+export type FixedIncomeType = 'CDB' | 'LCI' | 'LCA' | 'DEBENTURE';
 
 /** Live market data from Yahoo Finance, null when unavailable. */
 export interface MarketQuote {
@@ -34,7 +37,7 @@ export interface ComputedPosition {
 export interface InvestmentRecord {
   id: string;
   ticker: string;
-  /** Asset class. STOCK for equities, TREASURY for Tesouro Direto. */
+  /** Asset class. STOCK for equities/ETFs, TREASURY for Tesouro Direto, FIXED_INCOME for CDB/LCI/LCA/Debênture. */
   type: AssetType;
   /** Investment sector (e.g. "Bancos", "Energia Elétrica"). Nullable for legacy rows. */
   sector: string | null;
@@ -50,10 +53,15 @@ export interface InvestmentRecord {
   /** User-assigned recommendation from 1 (lowest) to 5 (best), or null. */
   recommendation: number | null;
   /**
-   * Manually-entered current value for TREASURY assets (e.g. "30882.59000000").
+   * Manually-entered current value for non-STOCK assets (Tesouro Direto and Fixed Income).
+   * For TREASURY and DEBENTURE this is the unit price; for CDB/LCI/LCA it is the total current value.
    * Null when not set — UI shows N/A.
    */
   currentValue: string | null;
+  /** Human-readable name for FIXED_INCOME investments (e.g. "CDB Banco Inter DI"). */
+  displayName?: string | null;
+  /** Subtype for FIXED_INCOME investments. Null for STOCK and TREASURY. */
+  fixedIncomeType?: FixedIncomeType | null;
   /** FK to treasury_products; only set when type = TREASURY. */
   treasuryProductId: string | null;
   /** Full display name from the treasury product catalog. Null for STOCK investments. */
@@ -68,7 +76,7 @@ export interface InvestmentRecord {
  */
 export interface InvestmentListItem extends InvestmentRecord {
   position: ComputedPosition;
-  /** null for TREASURY assets or when Yahoo Finance is unavailable. */
+  /** null for non-STOCK assets or when Yahoo Finance is unavailable. */
   quote: MarketQuote | null;
 }
 

@@ -35,8 +35,10 @@ function makeFakePrisma(overrides: Partial<{
 function makeRow(partial: Partial<{
   id: string;
   ticker: string;
-  type: 'STOCK' | 'TREASURY';
+  type: 'STOCK' | 'TREASURY' | 'FIXED_INCOME';
   sector: string | null;
+  displayName: string | null;
+  fixedIncomeType: 'CDB' | 'LCI' | 'LCA' | 'DEBENTURE' | null;
   archivedAt: Date | null;
 }> = {}) {
   return {
@@ -51,6 +53,8 @@ function makeRow(partial: Partial<{
     targetSellQuantity: null,
     recommendation: null,
     currentValue: null,
+    displayName: partial.displayName ?? null,
+    fixedIncomeType: partial.fixedIncomeType ?? null,
     treasuryProductId: null,
     treasuryProduct: null,
     createdAt: new Date('2026-01-01T00:00:00Z'),
@@ -469,23 +473,27 @@ describe('createTreasuryInvestment', () => {
     const product = makeTreasuryProductRow();
     const created = {
       ...makeRow({ ticker: 'TESOURO-IPCA-2026', type: 'TREASURY' }),
-      sector: 'Renda Fixa',
+      sector: 'Renda Fixa — Tesouro',
       treasuryProductId: 'prod-uuid-1',
       treasuryProduct: { name: 'Tesouro IPCA+ 2026' },
     };
+    const investmentCreate = vi.fn().mockResolvedValue(created);
     const db = makeFakePrismaWithTreasury({
       productFindUnique: vi.fn().mockResolvedValue(product),
       investmentFindUnique: vi.fn().mockResolvedValue(null),
-      investmentCreate: vi.fn().mockResolvedValue(created),
+      investmentCreate,
     });
     const svc = createInvestmentService(db);
 
     const result = await svc.createTreasuryInvestment({ treasuryProductId: 'prod-uuid-1' });
 
+    expect(investmentCreate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ sector: 'Renda Fixa — Tesouro' }),
+    }));
     expect(result.ticker).toBe('TESOURO-IPCA-2026');
     expect(result.type).toBe('TREASURY');
     expect(result.treasuryProductName).toBe('Tesouro IPCA+ 2026');
-    expect(result.sector).toBe('Renda Fixa');
+    expect(result.sector).toBe('Renda Fixa — Tesouro');
   });
 
   it('throws 404 when the treasury product does not exist', async () => {
@@ -561,5 +569,116 @@ describe('updateCurrentValue', () => {
     await expect(
       svc.updateCurrentValue('nonexistent', { currentValue: 100 }),
     ).rejects.toThrow('Investment with id "nonexistent" not found');
+  });
+});
+
+// ─── createFixedIncomeInvestment & quote skipping ─────────────────────────────
+
+describe('createFixedIncomeInvestment', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('derives a deterministic accent-stripped ticker slug and maps sector by subtype', async () => {
+    const created = makeRow({
+      ticker: 'CDB-BANCO-INTER-DI',
+      type: 'FIXED_INCOME',
+      sector: 'Renda Fixa — CDB',
+      displayName: 'CDB Banco Inter DI',
+      fixedIncomeType: 'CDB',
+    });
+    const create = vi.fn().mockResolvedValue(created);
+    const db = makeFakePrisma({
+      findUnique: vi.fn().mockResolvedValue(null),
+      create,
+    });
+
+    const result = await createInvestmentService(db).createFixedIncomeInvestment({
+      fixedIncomeType: 'CDB',
+      displayName: 'CDB Banco Inter DI',
+    });
+
+    expect(create).toHaveBeenCalledWith({
+      data: {
+        ticker: 'CDB-BANCO-INTER-DI',
+        displayName: 'CDB Banco Inter DI',
+        fixedIncomeType: 'CDB',
+        type: 'FIXED_INCOME',
+        sector: 'Renda Fixa — CDB',
+      },
+      include: { treasuryProduct: { select: { name: true } } },
+    });
+    expect(result.displayName).toBe('CDB Banco Inter DI');
+    expect(result.fixedIncomeType).toBe('CDB');
+    expect(result.sector).toBe('Renda Fixa — CDB');
+  });
+
+  it('uses custom ticker when supplied and maps DEBENTURE to Renda Fixa — Debênture', async () => {
+    const created = makeRow({
+      ticker: 'PETR17',
+      type: 'FIXED_INCOME',
+      sector: 'Renda Fixa — Debênture',
+      displayName: 'Debênture Petrobras',
+      fixedIncomeType: 'DEBENTURE',
+    });
+    const create = vi.fn().mockResolvedValue(created);
+    const db = makeFakePrisma({
+      findUnique: vi.fn().mockResolvedValue(null),
+      create,
+    });
+
+    const result = await createInvestmentService(db).createFixedIncomeInvestment({
+      fixedIncomeType: 'DEBENTURE',
+      displayName: 'Debênture Petrobras',
+      ticker: 'petr17',
+    });
+
+    expect(create).toHaveBeenCalledWith({
+      data: {
+        ticker: 'PETR17',
+        displayName: 'Debênture Petrobras',
+        fixedIncomeType: 'DEBENTURE',
+        type: 'FIXED_INCOME',
+        sector: 'Renda Fixa — Debênture',
+      },
+      include: { treasuryProduct: { select: { name: true } } },
+    });
+    expect(result.ticker).toBe('PETR17');
+  });
+
+  it('throws 409-friendly error when derived or custom ticker is already registered', async () => {
+    const db = makeFakePrisma({
+      findUnique: vi.fn().mockResolvedValue(makeRow({ ticker: 'CDB-BANCO-INTER-DI', type: 'FIXED_INCOME' })),
+    });
+
+    await expect(
+      createInvestmentService(db).createFixedIncomeInvestment({
+        fixedIncomeType: 'CDB',
+        displayName: 'CDB Banco Inter DI',
+      }),
+    ).rejects.toThrow('already registered');
+  });
+
+  it('skips Yahoo Finance quote lookups for FIXED_INCOME rows in listActiveInvestments', async () => {
+    const cdbRow = makeRow({
+      id: 'cdb-1',
+      ticker: 'CDB-BANCO-INTER-DI',
+      type: 'FIXED_INCOME',
+      sector: 'Renda Fixa — CDB',
+      displayName: 'CDB Banco Inter DI',
+      fixedIncomeType: 'CDB',
+    });
+    const etfRow = makeRow({
+      id: 'etf-1',
+      ticker: 'GPCA11',
+      type: 'STOCK',
+      sector: 'Renda Fixa — ETF',
+    });
+    const db = makeFakePrisma({ findMany: vi.fn().mockResolvedValue([cdbRow, etfRow]) });
+    mockedFetchQuotes.mockResolvedValueOnce(new Map([['GPCA11', MOCK_QUOTE]]));
+
+    const result = await createInvestmentService(db).listActiveInvestments();
+
+    expect(mockedFetchQuotes).toHaveBeenCalledWith(['GPCA11']);
+    expect(result[0]?.quote).toBeNull();
+    expect(result[1]?.quote).toEqual(MOCK_QUOTE);
   });
 });

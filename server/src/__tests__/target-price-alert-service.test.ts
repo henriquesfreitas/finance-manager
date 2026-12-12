@@ -19,14 +19,16 @@ describe('findReachedTargetAlerts', () => {
     ]);
   });
 
-  it('uses the current value for Treasury products and skips unavailable prices', () => {
+  it('uses the current value for Treasury and Fixed Income products and skips unavailable prices', () => {
     const alerts = findReachedTargetAlerts([
       { ticker: 'TESOURO', type: 'TREASURY', currentValue: 100, targetSellPrice: 100, targetBuyPrice: null },
+      { ticker: 'CDB Banco Inter DI', type: 'FIXED_INCOME', currentValue: 15744.66, targetSellPrice: 15000, targetBuyPrice: null },
       { ticker: 'NODATA', type: 'STOCK', currentValue: null, targetSellPrice: 10, targetBuyPrice: null },
     ], new Map([['NODATA', null]]));
 
     expect(alerts).toEqual([
       { ticker: 'TESOURO', currentPrice: 100, sellTarget: 100, buyTarget: null, reached: ['SELL'] },
+      { ticker: 'CDB Banco Inter DI', currentPrice: 15744.66, sellTarget: 15000, buyTarget: null, reached: ['SELL'] },
     ]);
   });
 });

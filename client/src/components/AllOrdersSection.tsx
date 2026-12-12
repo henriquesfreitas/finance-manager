@@ -10,6 +10,7 @@ import {
 import { useAllOrders } from '@/hooks/useOrders';
 import type { OrderWithTicker } from '@/types/order';
 import { calculateSellTotalInvested, calculateSellProfit } from '@/lib/investment-calculator';
+import { isPrincipalBasedFixedIncomeSector } from '@/lib/investment-helpers';
 import { formatQuantity } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { getInitialBillsLanguage } from '@/i18n/bills';
@@ -188,10 +189,19 @@ export function AllOrdersSection(): React.JSX.Element {
                     ? 'text-red-600 dark:text-red-400'
                     : 'text-foreground';
 
+                const isPrincipal = isPrincipalBasedFixedIncomeSector(order.sector);
+
                 return (
                   <React.Fragment key={order.id}>
                     <TableRow>
-                      <TableCell className="font-medium">{order.ticker}</TableCell>
+                      <TableCell className="font-medium">
+                        <span>{order.ticker}</span>
+                        {order.code && (
+                          <span className="ml-1.5 inline-block rounded bg-muted px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">
+                            {order.code}
+                          </span>
+                        )}
+                      </TableCell>
                       <TableCell>
                         <span className={`${orderTypeColorClass(order.type)} font-medium`}>
                           {order.type}
@@ -203,7 +213,7 @@ export function AllOrdersSection(): React.JSX.Element {
                           : formatQuantity(parseFloat(order.quantity))}
                       </TableCell>
                       <TableCell className="text-right">
-                        {order.type === 'SPLIT'
+                        {order.type === 'SPLIT' || isPrincipal
                           ? '—'
                           : parseFloat(order.price).toFixed(2)}
                       </TableCell>

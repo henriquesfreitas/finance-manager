@@ -31,6 +31,8 @@ erDiagram
         decimal targetSellQuantity "nullable"
         int recommendation "nullable"
         decimal currentValue "nullable"
+        varchar displayName "nullable"
+        FixedIncomeType fixedIncomeType "nullable"
         uuid treasuryProductId FK "nullable"
         datetime createdAt
         datetime updatedAt
@@ -43,6 +45,8 @@ erDiagram
         decimal price
         date orderDate
         decimal contractedRate "nullable"
+        varchar code "nullable"
+        date maturityDate "nullable"
         decimal averagePriceAtSell "nullable"
         datetime createdAt
         datetime updatedAt
@@ -137,8 +141,11 @@ erDiagram
 | `targetSellPrice` | NUMERIC(18, 8) | Nullable |
 | `targetBuyPrice` | NUMERIC(18, 8) | Nullable |
 | `targetBuyQuantity` | NUMERIC(18, 8) | Nullable |
+| `targetSellQuantity` | NUMERIC(18, 8) | Nullable |
 | `recommendation` | INTEGER | Nullable |
-| `currentValue` | NUMERIC(18, 8) | Nullable |
+| `currentValue` | NUMERIC(18, 8) | Nullable; unit price for `TREASURY`/`DEBENTURE`, total current value for `CDB`/`LCI`/`LCA` |
+| `displayName` | VARCHAR(120) | Nullable; human-readable name for `FIXED_INCOME` investments |
+| `fixedIncomeType` | `FixedIncomeType` | Nullable; subtype for `FIXED_INCOME` investments |
 | `treasuryProductId` | UUID | Nullable foreign key to `treasury_products.id` |
 | `createdAt` | TIMESTAMP | Required; defaults to current time |
 | `updatedAt` | TIMESTAMP | Required; maintained by Prisma on update |
@@ -154,6 +161,8 @@ erDiagram
 | `price` | NUMERIC(18, 8) | Required |
 | `orderDate` | DATE | Required |
 | `contractedRate` | NUMERIC(5, 2) | Nullable |
+| `code` | VARCHAR(50) | Nullable; optional contract / B3 code (e.g. `CDB52675207`, `PETR17`) |
+| `maturityDate` | DATE | Nullable; optional maturity date per order tranche |
 | `averagePriceAtSell` | NUMERIC(18, 8) | Nullable |
 | `createdAt` | TIMESTAMP | Required; defaults to current time |
 | `updatedAt` | TIMESTAMP | Required; maintained by Prisma on update |
@@ -254,7 +263,8 @@ The table has an index on (`budgetId`, `itemDate`, `createdAt`) for listing a bu
 
 | Enum | Values |
 |---|---|
-| `AssetType` | `STOCK`, `TREASURY` |
+| `AssetType` | `STOCK`, `TREASURY`, `FIXED_INCOME` |
+| `FixedIncomeType` | `CDB`, `LCI`, `LCA`, `DEBENTURE` |
 | `OrderType` | `BUY`, `SELL`, `BONUS`, `SPLIT` |
 | `BillPayer` | `HENRIQUE`, `AMANDA` |
 | `BillType` | `INTERNET`, `CLEANING`, `CONDOMINIO`, `ENERGY`, `CARD`, `OTHER`, `RECEIVED` |

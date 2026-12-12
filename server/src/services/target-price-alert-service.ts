@@ -24,7 +24,7 @@ export function findReachedTargetAlerts(
   const alerts: ReachedTargetAlert[] = [];
 
   for (const investment of investments) {
-    const currentPrice = investment.type === 'TREASURY'
+    const currentPrice = investment.type !== 'STOCK'
       ? investment.currentValue
       : (quotes.get(investment.ticker)?.currentPrice ?? null);
 

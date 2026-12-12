@@ -35,6 +35,10 @@ import { useOrders, useCreateOrder, useUpdateOrder, useDeleteOrder } from '@/hoo
 import type { InvestmentListItem } from '@/types/investment';
 import type { OrderListItem } from '@/types/order';
 import { calculateSellTotalInvested, calculateSellProfit } from '@/lib/investment-calculator';
+import {
+  getInvestmentDisplayName,
+  isPrincipalBasedFixedIncome,
+} from '@/lib/investment-helpers';
 import { formatQuantity } from '@/lib/utils';
 import { getInitialBillsLanguage } from '@/i18n/bills';
 
@@ -45,7 +49,19 @@ const orderSchema = z.object({
   quantity: z.number().positive('Quantity must be greater than 0'),
   price: z.number().min(0, 'Price must be 0 or greater'),
   orderDate: z.date(),
-  contractedRate: z.number().positive('Rate must be greater than 0').nullable().optional(),
+  contractedRate: z
+    .number()
+    .positive('Rate must be greater than 0')
+    .max(999.99, 'Rate must be at most 999.99')
+    .nullable()
+    .optional(),
+  code: z
+    .string()
+    .trim()
+    .max(50, 'Code must be at most 50 characters')
+    .nullable()
+    .optional(),
+  maturityDate: z.date().nullable().optional(),
 }).refine(
   (data) => data.type === 'SPLIT' || data.price > 0,
   { message: 'Price must be greater than 0', path: ['price'] },
@@ -58,7 +74,19 @@ const editOrderSchema = z.object({
   quantity: z.number().positive('Quantity must be greater than 0'),
   price: z.number().min(0, 'Price must be 0 or greater'),
   orderDate: z.date(),
-  contractedRate: z.number().positive('Rate must be greater than 0').nullable().optional(),
+  contractedRate: z
+    .number()
+    .positive('Rate must be greater than 0')
+    .max(999.99, 'Rate must be at most 999.99')
+    .nullable()
+    .optional(),
+  code: z
+    .string()
+    .trim()
+    .max(50, 'Code must be at most 50 characters')
+    .nullable()
+    .optional(),
+  maturityDate: z.date().nullable().optional(),
   averagePriceAtSell: z.number().positive('PM must be greater than 0').nullable().optional(),
 }).refine(
   (data) => data.type === 'SPLIT' || data.price > 0,
@@ -163,22 +191,34 @@ function orderTypeColorClass(type: string): string {
   return 'text-purple-600'; // SPLIT
 }
 
+interface OrderAssetMode {
+  isTreasury: boolean;
+  isFixedIncome: boolean;
+  isPrincipalFixedIncome: boolean;
+  isDebenture: boolean;
+}
+
 // ─── Sub-components ───────────────────────────────────────────────────────────
 
 interface OrderFormProps {
   investmentId: string;
-  isTreasury: boolean;
+  mode: OrderAssetMode;
   onSuccess: () => void;
 }
 
 /**
- * Form for adding a new order (BUY or SELL).
- * Uses react-hook-form + Zod validation with inline error messages.
- * For treasury investments, shows Total Invested + Quantity + Rate instead of Unit Price.
+ * Form for adding a new order.
+ * - STOCK (including ETF Renda Fixa): BUY/SELL/BONUS/SPLIT with Quantity + Unit Price.
+ * - TREASURY: BUY/SELL/BONUS/SPLIT with Quantity + Total Invested + optional Rate.
+ * - FIXED_INCOME (CDB/LCI/LCA): BUY (Amount Invested -> qty=amount, price=1) / SELL (Redeemed Principal + Amount Received -> price=received/principal) + optional Code, Rate, Maturity Date.
+ * - FIXED_INCOME (DEBENTURE): BUY/SELL with Quantity + Total Invested/Received + optional Code, Rate, Maturity Date.
  */
-function OrderForm({ investmentId, isTreasury, onSuccess }: OrderFormProps): React.JSX.Element {
+function OrderForm({ investmentId, mode, onSuccess }: OrderFormProps): React.JSX.Element {
+  const { isTreasury, isFixedIncome, isPrincipalFixedIncome, isDebenture } = mode;
+  const usesTotalDerivedPrice = isTreasury || isDebenture;
+
   const createOrder = useCreateOrder(investmentId);
-  const [totalInvested, setTotalInvested] = React.useState<string>('');
+  const [totalAmount, setTotalAmount] = React.useState<string>('');
   const [pendingFutureOrder, setPendingFutureOrder] = React.useState<OrderFormValues | null>(null);
 
   const {
@@ -193,53 +233,69 @@ function OrderForm({ investmentId, isTreasury, onSuccess }: OrderFormProps): Rea
     resolver: zodResolver(orderSchema),
     defaultValues: {
       type: 'BUY',
-      price: undefined as unknown as number,
+      price: isPrincipalFixedIncome ? 1 : (undefined as unknown as number),
       orderDate: new Date(`${todayISOString()}T12:00:00`),
+      code: '',
+      maturityDate: null,
     },
   });
 
   const selectedType = watch('type');
   const quantity = watch('quantity');
 
-  // When switching to SPLIT, auto-set price to 0 (hidden field)
+  // Manage implicit/derived price fields cleanly across asset kinds & order types
   React.useEffect(() => {
     if (selectedType === 'SPLIT') {
       setValue('price', 0);
+      return;
     }
-  }, [selectedType, setValue]);
-
-  // For treasury: compute unit price from total / quantity
-  React.useEffect(() => {
-    if (isTreasury && totalInvested && quantity > 0) {
-      const total = parseFloat(totalInvested);
+    if (isPrincipalFixedIncome && selectedType === 'BUY') {
+      setValue('price', 1);
+      return;
+    }
+    if ((usesTotalDerivedPrice || (isPrincipalFixedIncome && selectedType === 'SELL')) && totalAmount && quantity > 0) {
+      const total = parseFloat(totalAmount);
       if (!Number.isNaN(total) && total > 0) {
         setValue('price', total / quantity);
       }
     }
-  }, [isTreasury, totalInvested, quantity, setValue]);
+  }, [selectedType, isPrincipalFixedIncome, usesTotalDerivedPrice, totalAmount, quantity, setValue]);
 
   function submitOrder(values: OrderFormValues): void {
-    // SPLIT orders don't have a price — force it to 0
-    const payload = values.type === 'SPLIT' ? { ...values, price: 0 } : values;
-    // Sanitize contractedRate: NaN (empty input) → undefined (don't send)
-    const { contractedRate, ...orderValues } = payload;
+    // SPLIT orders don't have a price — force it to 0; principal-based BUY always uses price = 1
+    const payload =
+      values.type === 'SPLIT'
+        ? { ...values, price: 0 }
+        : isPrincipalFixedIncome && values.type === 'BUY'
+          ? { ...values, price: 1 }
+          : values;
+
+    const { contractedRate, code, maturityDate, ...orderValues } = payload;
+    const trimmedCode = code?.trim();
     const sanitized = {
       ...orderValues,
       ...(contractedRate != null && !Number.isNaN(contractedRate)
         ? { contractedRate }
         : {}),
+      ...(trimmedCode ? { code: trimmedCode.toUpperCase() } : {}),
+      ...(maturityDate instanceof Date && !Number.isNaN(maturityDate.getTime())
+        ? { maturityDate }
+        : {}),
     };
+
     createOrder.mutate(sanitized, {
       onSuccess: () => {
         toast.success('Order added successfully');
         reset({
           type: 'BUY',
           quantity: undefined as unknown as number,
-          price: undefined as unknown as number,
+          price: isPrincipalFixedIncome ? 1 : (undefined as unknown as number),
           contractedRate: undefined,
+          code: '',
+          maturityDate: null,
           orderDate: new Date(`${todayISOString()}T12:00:00`),
         });
-        setTotalInvested('');
+        setTotalAmount('');
         onSuccess();
       },
       onError: (error: Error) => {
@@ -263,6 +319,29 @@ function OrderForm({ investmentId, isTreasury, onSuccess }: OrderFormProps): Rea
     submitOrder(values);
   }
 
+  const quantityLabel =
+    selectedType === 'SPLIT'
+      ? 'Factor (e.g. 2 for 2:1)'
+      : isPrincipalFixedIncome
+        ? selectedType === 'SELL'
+          ? 'Redeemed Principal (R$)'
+          : 'Amount Invested (R$)'
+        : 'Quantity';
+
+  const quantityPlaceholder =
+    selectedType === 'SPLIT'
+      ? '2'
+      : isPrincipalFixedIncome
+        ? '2000.00'
+        : isTreasury
+          ? '1.23'
+          : isDebenture
+            ? '2'
+            : '100';
+
+  const needsHiddenPrice =
+    usesTotalDerivedPrice || isPrincipalFixedIncome;
+
   return (
     <form onSubmit={handleSubmit(onSubmit)} className="grid gap-4">
       {/* Order Type */}
@@ -277,12 +356,19 @@ function OrderForm({ investmentId, isTreasury, onSuccess }: OrderFormProps): Rea
               className={`flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm font-medium shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 ${orderTypeColorClass(field.value)}`}
               aria-invalid={!!errors.type}
               value={field.value}
-              onChange={field.onChange}
+              onChange={(e) => {
+                field.onChange(e);
+                setTotalAmount('');
+              }}
             >
               <option value="BUY" className="text-green-600">BUY</option>
               <option value="SELL" className="text-red-600">SELL</option>
-              <option value="BONUS" className="text-blue-600">BONUS</option>
-              <option value="SPLIT" className="text-purple-600">SPLIT</option>
+              {!isFixedIncome && (
+                <>
+                  <option value="BONUS" className="text-blue-600">BONUS</option>
+                  <option value="SPLIT" className="text-purple-600">SPLIT</option>
+                </>
+              )}
             </select>
           )}
         />
@@ -293,16 +379,14 @@ function OrderForm({ investmentId, isTreasury, onSuccess }: OrderFormProps): Rea
         )}
       </div>
 
-      {/* Quantity / Factor */}
+      {/* Quantity / Principal / Factor */}
       <div className="grid gap-1.5">
-        <Label htmlFor="order-quantity">
-          {selectedType === 'SPLIT' ? 'Factor (e.g. 2 for 2:1)' : 'Quantity'}
-        </Label>
+        <Label htmlFor="order-quantity">{quantityLabel}</Label>
         <Input
           id="order-quantity"
           type="number"
           step="any"
-          placeholder={selectedType === 'SPLIT' ? '2' : isTreasury ? '1.23' : '100'}
+          placeholder={quantityPlaceholder}
           aria-invalid={!!errors.quantity}
           {...register('quantity', { valueAsNumber: true })}
         />
@@ -313,29 +397,60 @@ function OrderForm({ investmentId, isTreasury, onSuccess }: OrderFormProps): Rea
         )}
       </div>
 
-      {/* Treasury: Total Invested — derives unit price */}
-      {isTreasury && selectedType !== 'SPLIT' && (
+      {/* Principal-based FIXED_INCOME SELL: Amount Received — derives price = received / principal */}
+      {isPrincipalFixedIncome && selectedType === 'SELL' && (
         <div className="grid gap-1.5">
-          <Label htmlFor="order-total">Total Invested (R$)</Label>
+          <Label htmlFor="order-received">Amount Received (R$)</Label>
           <Input
-            id="order-total"
+            id="order-received"
             type="number"
             step="any"
-            placeholder="5000.00"
-            value={totalInvested}
-            onChange={(e) => setTotalInvested(e.target.value)}
+            placeholder="2400.00"
+            value={totalAmount}
+            onChange={(e) => setTotalAmount(e.target.value)}
           />
-          {/* Show derived unit price as helper text */}
-          {totalInvested && quantity > 0 && (
+          {totalAmount && quantity > 0 && !Number.isNaN(parseFloat(totalAmount)) && (
             <p className="text-xs text-muted-foreground">
-              Unit price: R$ {(parseFloat(totalInvested) / quantity).toFixed(2)}
+              Realized return: R$ {(parseFloat(totalAmount) - quantity).toFixed(2)}
+            </p>
+          )}
+          {errors.price && (
+            <p className="text-xs text-destructive" role="alert">
+              {errors.price.message}
             </p>
           )}
         </div>
       )}
 
-      {/* Unit Price — shown for non-treasury, hidden for SPLIT */}
-      {!isTreasury && selectedType !== 'SPLIT' && (
+      {/* Treasury & Debênture: Total Invested / Received — derives unit price */}
+      {usesTotalDerivedPrice && selectedType !== 'SPLIT' && (
+        <div className="grid gap-1.5">
+          <Label htmlFor="order-total">
+            {selectedType === 'SELL' ? 'Total Received (R$)' : 'Total Invested (R$)'}
+          </Label>
+          <Input
+            id="order-total"
+            type="number"
+            step="any"
+            placeholder="5000.00"
+            value={totalAmount}
+            onChange={(e) => setTotalAmount(e.target.value)}
+          />
+          {totalAmount && quantity > 0 && !Number.isNaN(parseFloat(totalAmount)) && (
+            <p className="text-xs text-muted-foreground">
+              Unit price: R$ {(parseFloat(totalAmount) / quantity).toFixed(2)}
+            </p>
+          )}
+          {errors.price && (
+            <p className="text-xs text-destructive" role="alert">
+              {errors.price.message}
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* Unit Price — shown for STOCK (including ETF Renda Fixa), hidden for SPLIT */}
+      {!usesTotalDerivedPrice && !isPrincipalFixedIncome && selectedType !== 'SPLIT' && (
         <div className="grid gap-1.5">
           <Label htmlFor="order-price">Unit Price (R$)</Label>
           <Input
@@ -354,11 +469,31 @@ function OrderForm({ investmentId, isTreasury, onSuccess }: OrderFormProps): Rea
         </div>
       )}
 
-      {/* Hidden price field for treasury (computed from total/qty) */}
-      {isTreasury && <input type="hidden" {...register('price', { valueAsNumber: true })} />}
+      {/* Hidden price field for derived/principal-based orders */}
+      {needsHiddenPrice && <input type="hidden" {...register('price', { valueAsNumber: true })} />}
 
-      {/* Contracted Rate — only shown for treasury investments */}
-      {isTreasury && selectedType === 'BUY' && (
+      {/* Contract / B3 Code — optional for FIXED_INCOME (both BUY and SELL) */}
+      {isFixedIncome && (
+        <div className="grid gap-1.5">
+          <Label htmlFor="order-code">
+            Code / Código <span className="font-normal text-muted-foreground">(optional)</span>
+          </Label>
+          <Input
+            id="order-code"
+            placeholder={isDebenture ? 'PETR17' : 'CDB52675207'}
+            aria-invalid={!!errors.code}
+            {...register('code')}
+          />
+          {errors.code && (
+            <p className="text-xs text-destructive" role="alert">
+              {errors.code.message}
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* Contracted Rate — optional for TREASURY and FIXED_INCOME on BUY */}
+      {(isTreasury || isFixedIncome) && selectedType === 'BUY' && (
         <div className="grid gap-1.5">
           <Label htmlFor="order-rate">
             Contracted Rate (%) <span className="font-normal text-muted-foreground">(optional)</span>
@@ -367,13 +502,44 @@ function OrderForm({ investmentId, isTreasury, onSuccess }: OrderFormProps): Rea
             id="order-rate"
             type="number"
             step="0.01"
-            placeholder="6.50"
+            placeholder={isFixedIncome ? '100.00' : '6.50'}
             aria-invalid={!!errors.contractedRate}
             {...register('contractedRate', { setValueAs: parseOptionalNumber })}
           />
           {errors.contractedRate && (
             <p className="text-xs text-destructive" role="alert">
               {errors.contractedRate.message}
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* Maturity Date — optional for FIXED_INCOME on BUY */}
+      {isFixedIncome && selectedType === 'BUY' && (
+        <div className="grid gap-1.5">
+          <Label htmlFor="order-maturity-date">
+            Maturity Date <span className="font-normal text-muted-foreground">(optional)</span>
+          </Label>
+          <Controller
+            name="maturityDate"
+            control={control}
+            render={({ field }) => (
+              <Input
+                id="order-maturity-date"
+                type="date"
+                aria-invalid={!!errors.maturityDate}
+                value={field.value instanceof Date ? field.value.toISOString().slice(0, 10) : ''}
+                onChange={(e) =>
+                  field.onChange(
+                    e.target.value ? new Date(`${e.target.value}T12:00:00`) : null,
+                  )
+                }
+              />
+            )}
+          />
+          {errors.maturityDate && (
+            <p className="text-xs text-destructive" role="alert">
+              {errors.maturityDate.message}
             </p>
           )}
         </div>
@@ -422,6 +588,8 @@ function OrderForm({ investmentId, isTreasury, onSuccess }: OrderFormProps): Rea
 interface EditOrderRowProps {
   order: OrderListItem;
   investmentId: string;
+  mode: OrderAssetMode;
+  colSpan: number;
   onCancel: () => void;
   onSaved: () => void;
 }
@@ -433,17 +601,23 @@ interface EditOrderRowProps {
 function EditOrderRow({
   order,
   investmentId,
+  mode,
+  colSpan,
   onCancel,
   onSaved,
 }: EditOrderRowProps): React.JSX.Element {
+  const { isFixedIncome, isPrincipalFixedIncome } = mode;
   const updateOrder = useUpdateOrder(investmentId);
   const [pendingFutureEdit, setPendingFutureEdit] = React.useState<EditOrderFormValues | null>(null);
+  const initialTotal = (parseFloat(order.quantity) * parseFloat(order.price)).toFixed(2);
+  const [receivedAmount, setReceivedAmount] = React.useState<string>(initialTotal);
 
   const {
     register,
     handleSubmit,
     control,
     watch,
+    setValue,
     formState: { errors },
   } = useForm<EditOrderFormValues>({
     resolver: zodResolver(editOrderSchema),
@@ -456,6 +630,8 @@ function EditOrderRow({
         order.contractedRate !== null && order.contractedRate !== undefined
           ? parseFloat(order.contractedRate)
           : null,
+      code: order.code ?? '',
+      maturityDate: order.maturityDate ? new Date(`${order.maturityDate}T12:00:00`) : null,
       averagePriceAtSell:
         order.averagePriceAtSell !== null && order.averagePriceAtSell !== undefined
           ? parseFloat(order.averagePriceAtSell)
@@ -464,19 +640,50 @@ function EditOrderRow({
   });
 
   const selectedType = watch('type');
+  const quantity = watch('quantity');
+
+  React.useEffect(() => {
+    if (!isPrincipalFixedIncome) return;
+    if (selectedType === 'BUY') {
+      setValue('price', 1);
+      return;
+    }
+    if (selectedType === 'SELL' && receivedAmount && quantity > 0) {
+      const total = parseFloat(receivedAmount);
+      if (!Number.isNaN(total) && total > 0) {
+        setValue('price', total / quantity);
+      }
+    }
+  }, [isPrincipalFixedIncome, selectedType, receivedAmount, quantity, setValue]);
 
   function submitEdit(values: EditOrderFormValues): void {
-    // Sanitize contractedRate: NaN → undefined
     const contractedRate =
       values.contractedRate != null && !Number.isNaN(values.contractedRate)
         ? values.contractedRate
         : null;
+    const trimmedCode = values.code?.trim();
+    const code = trimmedCode ? trimmedCode.toUpperCase() : null;
+    const maturityDate =
+      values.maturityDate instanceof Date && !Number.isNaN(values.maturityDate.getTime())
+        ? values.maturityDate
+        : null;
+
+    const {
+      code: _rawCode,
+      maturityDate: _rawMaturityDate,
+      contractedRate: _rawRate,
+      averagePriceAtSell: _rawPm,
+      ...baseValues
+    } = values;
+
     updateOrder.mutate(
       {
         orderId: order.id,
         data: {
-          ...values,
+          ...baseValues,
+          price: isPrincipalFixedIncome && values.type === 'BUY' ? 1 : values.price,
           contractedRate,
+          ...(isFixedIncome ? { code, maturityDate: values.type === 'BUY' ? maturityDate : null } : {}),
           // Only send averagePriceAtSell when editing a SELL order
           averagePriceAtSell:
             values.type === 'SELL' ? (values.averagePriceAtSell ?? null) : null,
@@ -511,7 +718,7 @@ function EditOrderRow({
 
   return (
     <TableRow>
-      <TableCell colSpan={6}>
+      <TableCell colSpan={colSpan}>
         <form
           onSubmit={handleSubmit(onSubmit)}
           className="grid gap-2"
@@ -533,8 +740,12 @@ function EditOrderRow({
                   >
                     <option value="BUY" className="text-green-600">BUY</option>
                     <option value="SELL" className="text-red-600">SELL</option>
-                    <option value="BONUS" className="text-blue-600">BONUS</option>
-                    <option value="SPLIT" className="text-purple-600">SPLIT</option>
+                    {!isFixedIncome && (
+                      <>
+                        <option value="BONUS" className="text-blue-600">BONUS</option>
+                        <option value="SPLIT" className="text-purple-600">SPLIT</option>
+                      </>
+                    )}
                   </select>
                 )}
               />
@@ -566,43 +777,118 @@ function EditOrderRow({
             </div>
           </div>
 
-          {/* Row 2: Quantity + Price side by side */}
-          <div className="grid grid-cols-2 gap-2">
-            <div className="grid gap-1">
-              <Input
-                type="number"
-                step="any"
-                placeholder="Quantity"
-                aria-label="Quantity"
-                aria-invalid={!!errors.quantity}
-                {...register('quantity', { valueAsNumber: true })}
-              />
-              {errors.quantity && (
-                <p className="text-xs text-destructive" role="alert">{errors.quantity.message}</p>
+          {/* Row 2: Quantity/Principal + Price/Received */}
+          {isPrincipalFixedIncome ? (
+            <div className={selectedType === 'SELL' ? 'grid grid-cols-2 gap-2' : 'grid gap-2'}>
+              <div className="grid gap-1">
+                <Input
+                  type="number"
+                  step="any"
+                  placeholder={selectedType === 'SELL' ? 'Redeemed Principal (R$)' : 'Amount Invested (R$)'}
+                  aria-label={selectedType === 'SELL' ? 'Redeemed Principal' : 'Amount Invested'}
+                  aria-invalid={!!errors.quantity}
+                  {...register('quantity', { valueAsNumber: true })}
+                />
+                {errors.quantity && (
+                  <p className="text-xs text-destructive" role="alert">{errors.quantity.message}</p>
+                )}
+              </div>
+              {selectedType === 'SELL' && (
+                <div className="grid gap-1">
+                  <Input
+                    type="number"
+                    step="any"
+                    placeholder="Amount Received (R$)"
+                    aria-label="Amount Received"
+                    value={receivedAmount}
+                    onChange={(e) => setReceivedAmount(e.target.value)}
+                  />
+                  {errors.price && (
+                    <p className="text-xs text-destructive" role="alert">{errors.price.message}</p>
+                  )}
+                </div>
               )}
+              <input type="hidden" {...register('price', { valueAsNumber: true })} />
             </div>
-            <div className="grid gap-1">
-              <Input
-                type="number"
-                step="any"
-                placeholder="Price"
-                aria-label="Price"
-                aria-invalid={!!errors.price}
-                {...register('price', { valueAsNumber: true })}
-              />
-              {errors.price && (
-                <p className="text-xs text-destructive" role="alert">{errors.price.message}</p>
-              )}
+          ) : (
+            <div className="grid grid-cols-2 gap-2">
+              <div className="grid gap-1">
+                <Input
+                  type="number"
+                  step="any"
+                  placeholder="Quantity"
+                  aria-label="Quantity"
+                  aria-invalid={!!errors.quantity}
+                  {...register('quantity', { valueAsNumber: true })}
+                />
+                {errors.quantity && (
+                  <p className="text-xs text-destructive" role="alert">{errors.quantity.message}</p>
+                )}
+              </div>
+              <div className="grid gap-1">
+                <Input
+                  type="number"
+                  step="any"
+                  placeholder="Price"
+                  aria-label="Price"
+                  aria-invalid={!!errors.price}
+                  {...register('price', { valueAsNumber: true })}
+                />
+                {errors.price && (
+                  <p className="text-xs text-destructive" role="alert">{errors.price.message}</p>
+                )}
+              </div>
             </div>
-          </div>
+          )}
 
-          {/* Row 3: Contracted Rate — only for BUY orders (treasury) */}
+          {/* Fixed-income metadata fields: Code (+ Maturity Date on BUY) */}
+          {isFixedIncome && (
+            <div className={selectedType === 'BUY' ? 'grid grid-cols-2 gap-2' : 'grid gap-2'}>
+              <div className="grid gap-1">
+                <Input
+                  placeholder="Code / Código"
+                  aria-label="Code"
+                  aria-invalid={!!errors.code}
+                  {...register('code')}
+                />
+                {errors.code && (
+                  <p className="text-xs text-destructive" role="alert">{errors.code.message}</p>
+                )}
+              </div>
+              {selectedType === 'BUY' && (
+                <div className="grid gap-1">
+                  <Controller
+                    name="maturityDate"
+                    control={control}
+                    render={({ field }) => (
+                      <Input
+                        type="date"
+                        aria-label="Maturity date"
+                        aria-invalid={!!errors.maturityDate}
+                        value={field.value instanceof Date ? field.value.toISOString().slice(0, 10) : ''}
+                        onChange={(e) =>
+                          field.onChange(
+                            e.target.value ? new Date(`${e.target.value}T12:00:00`) : null,
+                          )
+                        }
+                      />
+                    )}
+                  />
+                  {errors.maturityDate && (
+                    <p className="text-xs text-destructive" role="alert">{errors.maturityDate.message}</p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Contracted Rate — for BUY orders */}
           {selectedType === 'BUY' && (
             <div className="grid gap-1">
               <Input
                 type="number"
                 step="0.01"
-                placeholder="Rate % (e.g. 6.50)"
+                placeholder={isFixedIncome ? 'Rate % (e.g. 100.00)' : 'Rate % (e.g. 6.50)'}
                 aria-label="Contracted rate"
                 aria-invalid={!!errors.contractedRate}
                 {...register('contractedRate', { setValueAs: parseOptionalNumber })}
@@ -615,7 +901,7 @@ function EditOrderRow({
             </div>
           )}
 
-          {/* Row 4: PM at sell — only for SELL orders */}
+          {/* PM at sell — only for SELL orders */}
           {selectedType === 'SELL' && (
             <div className="grid gap-1">
               <Input
@@ -624,7 +910,7 @@ function EditOrderRow({
                 placeholder="PM (preço médio)"
                 aria-label="Average price at sell (PM)"
                 aria-invalid={!!errors.averagePriceAtSell}
-                {...register('averagePriceAtSell', { valueAsNumber: true })}
+                {...register('averagePriceAtSell', { setValueAs: parseOptionalNumber })}
               />
               {errors.averagePriceAtSell && (
                 <p className="text-xs text-destructive" role="alert">
@@ -634,7 +920,7 @@ function EditOrderRow({
             </div>
           )}
 
-          {/* Row 4: Actions */}
+          {/* Actions */}
           <div className="flex justify-end gap-1">
             <Button
               type="submit"
@@ -669,7 +955,7 @@ function EditOrderRow({
 
 interface OrderHistoryProps {
   investmentId: string;
-  isTreasury: boolean;
+  mode: OrderAssetMode;
 }
 
 /**
@@ -678,11 +964,16 @@ interface OrderHistoryProps {
  * Always fetches fresh data (staleTime: 0 in useOrders).
  * Shows an error message on fetch failure with no stale data (Req 5.4).
  */
-function OrderHistory({ investmentId, isTreasury }: OrderHistoryProps): React.JSX.Element {
+function OrderHistory({ investmentId, mode }: OrderHistoryProps): React.JSX.Element {
+  const { isTreasury, isFixedIncome, isPrincipalFixedIncome } = mode;
   const { data: orders, isLoading, isError, error } = useOrders(investmentId);
   const [editingOrderId, setEditingOrderId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const deleteOrder = useDeleteOrder(investmentId);
+  const language = getInitialBillsLanguage();
+  const metaLabels = language === 'pt'
+    ? { code: 'Código', rate: 'Taxa', maturity: 'Vencimento' }
+    : { code: 'Code', rate: 'Rate', maturity: 'Maturity' };
 
   if (isLoading) {
     return (
@@ -706,6 +997,8 @@ function OrderHistory({ investmentId, isTreasury }: OrderHistoryProps): React.JS
     );
   }
 
+  const colSpan = isTreasury ? 7 : 6;
+
   function handleDeleteConfirm(orderId: string): void {
     deleteOrder.mutate(orderId, {
       onSuccess: () => {
@@ -725,7 +1018,9 @@ function OrderHistory({ investmentId, isTreasury }: OrderHistoryProps): React.JS
         <TableHeader>
           <TableRow>
             <TableHead className="overflow-hidden px-0.5">Type</TableHead>
-            <TableHead className="overflow-hidden px-0.5 text-right">Quantity</TableHead>
+            <TableHead className="overflow-hidden px-0.5 text-right">
+              {isPrincipalFixedIncome ? 'Principal' : 'Quantity'}
+            </TableHead>
             <TableHead className="overflow-hidden px-0.5 text-right">Price</TableHead>
             {isTreasury && <TableHead className="overflow-hidden px-0.5 text-right">Rate</TableHead>}
             <TableHead className="overflow-hidden px-0.5 text-right">Date</TableHead>
@@ -741,6 +1036,8 @@ function OrderHistory({ investmentId, isTreasury }: OrderHistoryProps): React.JS
                   key={order.id}
                   order={order}
                   investmentId={investmentId}
+                  mode={mode}
+                  colSpan={colSpan}
                   onCancel={() => setEditingOrderId(null)}
                   onSaved={() => setEditingOrderId(null)}
                 />
@@ -748,7 +1045,6 @@ function OrderHistory({ investmentId, isTreasury }: OrderHistoryProps): React.JS
             }
 
             if (confirmDeleteId === order.id) {
-              const colSpan = isTreasury ? 7 : 6;
               return (
                 <TableRow key={order.id} className="bg-destructive/5">
                   <TableCell colSpan={colSpan}>
@@ -782,6 +1078,11 @@ function OrderHistory({ investmentId, isTreasury }: OrderHistoryProps): React.JS
               );
             }
 
+            const hasMetadata =
+              Boolean(order.code)
+              || Boolean(order.maturityDate)
+              || (isFixedIncome && order.contractedRate !== null && order.contractedRate !== undefined);
+
             return (
               <React.Fragment key={order.id}>
                 <TableRow>
@@ -793,10 +1094,14 @@ function OrderHistory({ investmentId, isTreasury }: OrderHistoryProps): React.JS
                   <TableCell className="overflow-hidden px-0.5 text-right">
                     {order.type === 'SPLIT'
                       ? `×${formatQuantity(parseFloat(order.quantity))}`
-                      : formatQuantity(parseFloat(order.quantity))}
+                      : isPrincipalFixedIncome
+                        ? parseFloat(order.quantity).toFixed(2)
+                        : formatQuantity(parseFloat(order.quantity))}
                   </TableCell>
                   <TableCell className="overflow-hidden px-0.5 text-right">
-                    {order.type === 'SPLIT' ? '—' : parseFloat(order.price).toFixed(2)}
+                    {order.type === 'SPLIT' || isPrincipalFixedIncome
+                      ? '—'
+                      : parseFloat(order.price).toFixed(2)}
                   </TableCell>
                   {isTreasury && (
                     <TableCell className="overflow-hidden px-0.5 text-right">
@@ -834,6 +1139,29 @@ function OrderHistory({ investmentId, isTreasury }: OrderHistoryProps): React.JS
                     </div>
                   </TableCell>
                 </TableRow>
+                {hasMetadata && (
+                  <TableRow key={`${order.id}-meta`} className="bg-muted/30 hover:bg-muted/40">
+                    <TableCell colSpan={colSpan} className="py-1">
+                      <div className="flex flex-wrap gap-x-4 gap-y-0.5 pl-2 text-xs text-muted-foreground">
+                        {order.code && (
+                          <span>
+                            {metaLabels.code}: <span className="font-medium text-foreground">{order.code}</span>
+                          </span>
+                        )}
+                        {isFixedIncome && order.contractedRate !== null && order.contractedRate !== undefined && (
+                          <span>
+                            {metaLabels.rate}: <span className="font-medium text-foreground">{parseFloat(order.contractedRate).toFixed(2)}%</span>
+                          </span>
+                        )}
+                        {order.maturityDate && (
+                          <span>
+                            {metaLabels.maturity}: <span className="font-medium text-foreground">{formatOrderDate(order.maturityDate)}</span>
+                          </span>
+                        )}
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                )}
                 {order.type === 'SELL' && order.averagePriceAtSell !== null && (() => {
                   const qty = parseFloat(order.quantity);
                   const sellPrice = parseFloat(order.price);
@@ -849,14 +1177,15 @@ function OrderHistory({ investmentId, isTreasury }: OrderHistoryProps): React.JS
                       : profit < 0
                       ? 'text-red-600 dark:text-red-400'
                       : 'text-foreground';
-                  const colSpan = isTreasury ? 7 : 6;
                   return (
                     <TableRow key={`${order.id}-sell-detail`} className="bg-muted/30 hover:bg-muted/40">
                       <TableCell colSpan={colSpan} className="py-1">
                         <div className="flex flex-wrap gap-x-4 gap-y-0.5 pl-2 text-xs text-muted-foreground">
-                          <span>
-                            PM: <span className="font-medium text-foreground">R$ {pm.toFixed(2)}</span>
-                          </span>
+                          {!isPrincipalFixedIncome && (
+                            <span>
+                              PM: <span className="font-medium text-foreground">R$ {pm.toFixed(2)}</span>
+                            </span>
+                          )}
                           <span>
                             Investido: <span className="font-medium text-foreground">
                               R$ {totalInvestedAtSell !== null ? totalInvestedAtSell.toFixed(2) : '—'}
@@ -898,20 +1227,6 @@ interface OrderModalProps {
 
 /**
  * Modal for adding orders and viewing/editing order history for a specific investment.
- *
- * - Top section: form to add a BUY or SELL order with Zod validation
- * - Bottom section: full order history table with inline row editing
- * - Success/error toasts on order creation and update
- * - Error state on history fetch failure (no stale data shown — Req 5.4)
- *
- * Renders null when no investment is selected.
- *
- * @example
- * <OrderModal
- *   open={orderModalOpen}
- *   onOpenChange={setOrderModalOpen}
- *   investment={selectedInvestment}
- * />
  */
 export function OrderModal({
   open,
@@ -922,12 +1237,21 @@ export function OrderModal({
   if (!investment) return null;
 
   const isTreasury = investment.type === 'TREASURY';
+  const isFixedIncome = investment.type === 'FIXED_INCOME';
+  const isPrincipalFixedIncome = isPrincipalBasedFixedIncome(investment);
+  const mode: OrderAssetMode = {
+    isTreasury,
+    isFixedIncome,
+    isPrincipalFixedIncome,
+    isDebenture: isFixedIncome && !isPrincipalFixedIncome,
+  };
+  const displayName = getInvestmentDisplayName(investment);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="w-[calc(100vw-1rem)] max-w-[860px] overflow-x-hidden p-4 sm:w-full sm:p-6">
         <DialogHeader className="flex-row items-center justify-between space-y-0 pr-8">
-          <DialogTitle className="truncate">{investment.ticker}</DialogTitle>
+          <DialogTitle className="truncate">{displayName}</DialogTitle>
           <Button
             type="button"
             variant="link"
@@ -943,8 +1267,9 @@ export function OrderModal({
         <div className="grid gap-6 py-2">
           {/* Add order form */}
           <OrderForm
+            key={investment.id}
             investmentId={investment.id}
-            isTreasury={isTreasury}
+            mode={mode}
             onSuccess={() => {
               // History auto-refreshes via query invalidation in useCreateOrder
             }}
@@ -953,7 +1278,7 @@ export function OrderModal({
           {/* Order history */}
           <div className="grid gap-2">
             <h3 className="text-sm font-semibold">Order History</h3>
-            <OrderHistory investmentId={investment.id} isTreasury={isTreasury} />
+            <OrderHistory investmentId={investment.id} mode={mode} />
           </div>
         </div>
       </DialogContent>

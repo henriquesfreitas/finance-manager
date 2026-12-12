@@ -189,6 +189,56 @@ describe('validateCreateOrderInput', () => {
     const result = validateCreateOrderInput({});
     expect(result.success).toBe(false);
   });
+
+  // ─── code, maturityDate, contractedRate cap ──────────────────────────────
+
+  it('trims and uppercases code and accepts maturityDate and rate up to 999.99', () => {
+    const result = validateCreateOrderInput({
+      type: 'BUY',
+      quantity: 2000,
+      price: 1,
+      orderDate: '2026-01-10',
+      code: ' cdb52675207 ',
+      maturityDate: '2028-05-02',
+      contractedRate: 110,
+    });
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.data.code).toBe('CDB52675207');
+    expect(result.data.maturityDate).toBe('2028-05-02');
+    expect(result.data.contractedRate).toBe(110);
+  });
+
+  it('transforms blank code string to null', () => {
+    const result = validateCreateOrderInput({
+      type: 'BUY',
+      quantity: 2000,
+      price: 1,
+      orderDate: '2026-01-10',
+      code: '   ',
+    });
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.data.code).toBeNull();
+  });
+
+  it('rejects contractedRate above 999.99 and invalid maturityDate', () => {
+    expect(validateCreateOrderInput({
+      type: 'BUY',
+      quantity: 1000,
+      price: 1,
+      orderDate: '2026-01-10',
+      contractedRate: 1000,
+    }).success).toBe(false);
+
+    expect(validateCreateOrderInput({
+      type: 'BUY',
+      quantity: 1000,
+      price: 1,
+      orderDate: '2026-01-10',
+      maturityDate: '02/05/2028',
+    }).success).toBe(false);
+  });
 });
 
 describe('validateUpdateOrderInput', () => {
@@ -274,5 +324,27 @@ describe('validateUpdateOrderInput', () => {
   it('rejects negative averagePriceAtSell', () => {
     const result = validateUpdateOrderInput({ averagePriceAtSell: -5 });
     expect(result.success).toBe(false);
+  });
+
+  it('accepts updating and clearing code and maturityDate', () => {
+    const updated = validateUpdateOrderInput({
+      code: ' petr17 ',
+      maturityDate: '2030-06-15',
+    });
+    expect(updated.success).toBe(true);
+    if (updated.success) {
+      expect(updated.data.code).toBe('PETR17');
+      expect(updated.data.maturityDate).toBe('2030-06-15');
+    }
+
+    const cleared = validateUpdateOrderInput({
+      code: '   ',
+      maturityDate: null,
+    });
+    expect(cleared.success).toBe(true);
+    if (cleared.success) {
+      expect(cleared.data.code).toBeNull();
+      expect(cleared.data.maturityDate).toBeNull();
+    }
   });
 });

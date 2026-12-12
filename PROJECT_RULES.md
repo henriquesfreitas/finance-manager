@@ -6,9 +6,10 @@ For the database tables, columns, relationships, indexes, and enums, see [`DATAB
 
 ## Investments
 
-- An investment is either a `STOCK` or `TREASURY` asset. Stock tickers are stored uppercase and unique. A treasury investment refers to a catalog product; its slug is used as its unique ticker and its sector is `Renda Fixa`.
+- An investment is a `STOCK`, `TREASURY`, or `FIXED_INCOME` asset. Stock tickers are stored uppercase and unique. A treasury investment refers to a catalog product; its slug is used as its unique ticker and its sector is `Renda Fixa — Tesouro`. A `FIXED_INCOME` investment tracks private fixed-income titles (`CDB`, `LCI`, `LCA`, or `DEBENTURE`) with a human-readable `displayName`, an explicit or slug-derived unique uppercase ticker, and an automatic `Renda Fixa — CDB` / `LCI` / `LCA` / `Debênture` sector.
+- Fixed-income ETFs (`ETF Renda Fixa`, e.g. `GPCA11`, `LFTB11`, `IMAB11`) are stored as `STOCK` with sector `Renda Fixa — ETF` so they keep live market quotes, daily variation, price charts, and target alerts while grouping under `Renda Fixa` in portfolio allocation.
 - Stock sectors must come from the server's `INVESTMENT_SECTORS` list. The client list is for display and must stay aligned with the server list.
-- FIIs use the sector labels `FIIs — Tijolo`, `FIIs — Papel`, or `FIIs — Misto`. Classify by the fund's primary strategy; use Misto when property and credit strategies are both material. New stock records cannot use the generic `FIIs` label; it remains available for legacy records and sector edits.
+- FIIs use the sector labels `FIIs — Tijolo`, `FIIs — Papel`, or `FIIs — Misto`. Classify by the fund's primary strategy; use Misto when property and credit strategies are both material. New stock records cannot use the legacy generic `FIIs` or `Renda Fixa` labels; they remain available for legacy records and sector edits.
 - Treasury products are catalog entries, not hardcoded investment options.
 - Active investments can be archived and later restored. Archived investments remain visible in the archive and cannot receive new, edited, or deleted orders. Archived stocks do not fetch live quotes.
 - Target buy price, target sell price, intended buy and sell quantities, manual current value, and recommendation are optional user-entered fields. Prices and quantities must be positive when set; they can be cleared. Recommendation is an integer from 1 through 5, or unset.
@@ -23,13 +24,16 @@ For the database tables, columns, relationships, indexes, and enums, see [`DATAB
 - A SELL cannot exceed the available quantity at that point in the order history. Creating, editing, or deleting an order must not leave a negative position at any point. Orders on archived investments cannot be changed.
 - A SELL records `averagePriceAtSell` as a snapshot of the weighted average at creation. A caller-supplied value may override the computed snapshot; users may edit it later. Older SELL orders may have no snapshot. BUY, BONUS, and SPLIT orders do not use this field.
 - A recorded SELL's invested amount is quantity × `averagePriceAtSell`; its realized profit or loss is sale proceeds minus that amount. If the snapshot is absent, these derived values are unavailable.
-- `contractedRate` is optional purchase-time information for treasury orders; it is not used to compute the stock-style weighted average.
+- `contractedRate` is optional purchase-time information (up to `999.99%`) for treasury and fixed-income orders; it is not used to compute the stock-style weighted average.
+- Orders may also store an optional uppercase `code` (e.g. a B3 contract code like `CDB52675207` or `PETR17`, max 50 chars) and an optional `maturityDate` (`YYYY-MM-DD`) per order tranche.
+- Grouped `CDB`, `LCI`, and `LCA` rows use principal-based orders: `BUY` stores `quantity = principal (R$)` and `price = 1`; `SELL` stores `quantity = redeemedPrincipal` and `price = receivedAmount / redeemedPrincipal`. This preserves exact remaining invested principal and exact realized P&L when individual tranches mature out of a grouped row. `DEBENTURE`, `TREASURY`, and `STOCK` (including `ETF Renda Fixa`) use standard `quantity × unitPrice`.
 - Future order dates are allowed (e.g., scheduled corporate redemptions). The UI alerts the user and asks for confirmation before creating or updating an order with a date after today.
 
 ## Portfolio values
 
 - Invested amount is position quantity × weighted average price.
-- Current value is position quantity × current unit price. Stock unit price comes from market quotes; treasury unit price comes from its manually entered current value.
+- Current value is position quantity × current unit price for `STOCK` (live market quotes) and `TREASURY` / `DEBENTURE` (manually entered unit `currentValue`). For grouped `CDB`, `LCI`, and `LCA` investments, the manually entered `currentValue` represents the total current value of the position directly (or `0` when the position quantity is zero).
+- Portfolio allocation groups `TREASURY`, `FIXED_INCOME`, and any `Renda Fixa` / `Renda Fixa — *` sector (including `Renda Fixa — ETF`) under `Renda Fixa`, with sector drill-down breaking out each sub-sector separately.
 - If a required current price is unavailable, current value, profit/loss, and variation are unavailable rather than treated as zero. Variation is unavailable when invested amount is zero.
 - Portfolio weight uses current values when available. If any asset lacks a current value, that asset falls back to its invested amount so the portfolio weight can still be calculated.
 - Portfolio allocation projection applies planned buys and sells at the latest available price, limits planned sells to the current position, and excludes sale proceeds from the allocation. Planned transactions without a current price are omitted and make the projection partial.

@@ -2,6 +2,8 @@ import { z } from 'zod';
 import type {
   CreateInvestmentInput,
   CreateTreasuryInvestmentInput,
+  CreateFixedIncomeInvestmentInput,
+  FixedIncomeType,
   UpdateTargetPricesInput,
   UpdateCurrentValueInput,
 } from '../types/investment.js';
@@ -42,12 +44,29 @@ export const INVESTMENT_SECTORS = [
   'ETFs',
   'BDRs',
   'Renda Fixa',
+  'Renda Fixa — Tesouro',
+  'Renda Fixa — CDB',
+  'Renda Fixa — LCI',
+  'Renda Fixa — LCA',
+  'Renda Fixa — Debênture',
+  'Renda Fixa — ETF',
   'Criptomoedas',
   'Utilidades',
 ] as const;
 
 export type InvestmentSector = (typeof INVESTMENT_SECTORS)[number];
-const CREATABLE_INVESTMENT_SECTORS = INVESTMENT_SECTORS.filter((sector) => sector !== 'FIIs');
+const CREATABLE_INVESTMENT_SECTORS = INVESTMENT_SECTORS.filter(
+  (sector) => sector !== 'FIIs' && sector !== 'Renda Fixa',
+);
+
+export const FIXED_INCOME_TYPES = ['CDB', 'LCI', 'LCA', 'DEBENTURE'] as const;
+
+export const FIXED_INCOME_SECTOR_BY_TYPE: Record<FixedIncomeType, InvestmentSector> = {
+  CDB: 'Renda Fixa — CDB',
+  LCI: 'Renda Fixa — LCI',
+  LCA: 'Renda Fixa — LCA',
+  DEBENTURE: 'Renda Fixa — Debênture',
+};
 
 /**
  * Zod schema for creating an investment (ticker + sector in v3).
@@ -226,6 +245,49 @@ export function validateCreateTreasuryInvestmentInput(raw: unknown):
   | { success: true; data: CreateTreasuryInvestmentInput }
   | { success: false; errors: Record<string, string[]> } {
   const parsed = createTreasuryInvestmentSchema.safeParse(raw);
+
+  if (parsed.success) {
+    return { success: true, data: parsed.data };
+  }
+
+  const errors: Record<string, string[]> = {};
+  for (const issue of parsed.error.issues) {
+    const field = issue.path.join('.') || '_root';
+    (errors[field] ??= []).push(issue.message);
+  }
+  return { success: false, errors };
+}
+
+/**
+ * Zod schema for creating a new FIXED_INCOME investment (CDB, LCI, LCA, Debênture).
+ * Ticker is optional; when omitted or blank, the service derives a deterministic URL-safe slug.
+ */
+export const createFixedIncomeInvestmentSchema = z.object({
+  fixedIncomeType: z.enum(FIXED_INCOME_TYPES, {
+    error: `fixedIncomeType must be one of: ${FIXED_INCOME_TYPES.join(', ')}`,
+  }),
+  displayName: z
+    .string({ error: 'displayName must be a string' })
+    .trim()
+    .min(1, 'displayName must not be empty')
+    .max(120, 'displayName must be at most 120 characters'),
+  ticker: z.preprocess(
+    (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
+    z
+      .string({ error: 'ticker must be a string' })
+      .trim()
+      .min(1, 'ticker must not be empty')
+      .max(40, 'ticker must be at most 40 characters')
+      .regex(/^[A-Za-z0-9.\-]+$/, 'ticker must contain only letters, digits, dots, and hyphens')
+      .transform((v) => v.toUpperCase())
+      .optional(),
+  ),
+});
+
+export function validateCreateFixedIncomeInvestmentInput(raw: unknown):
+  | { success: true; data: CreateFixedIncomeInvestmentInput }
+  | { success: false; errors: Record<string, string[]> } {
+  const parsed = createFixedIncomeInvestmentSchema.safeParse(raw);
 
   if (parsed.success) {
     return { success: true, data: parsed.data };

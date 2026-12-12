@@ -34,11 +34,27 @@ export const INVESTMENT_SECTORS = [
   'ETFs',
   'BDRs',
   'Renda Fixa',
+  'Renda Fixa — Tesouro',
+  'Renda Fixa — CDB',
+  'Renda Fixa — LCI',
+  'Renda Fixa — LCA',
+  'Renda Fixa — Debênture',
+  'Renda Fixa — ETF',
   'Criptomoedas',
   'Utilidades',
 ] as const;
 
 export type InvestmentSector = (typeof INVESTMENT_SECTORS)[number];
 
-/** Options for new stock records; generic FIIs remains available for legacy edits only. */
-export const CREATE_INVESTMENT_SECTORS = INVESTMENT_SECTORS.filter((sector) => sector !== 'FIIs');
+/** Options for new stock records; generic FIIs and Renda Fixa remain available for legacy edits only. */
+export const CREATE_INVESTMENT_SECTORS = INVESTMENT_SECTORS.filter(
+  (sector) => sector !== 'FIIs' && sector !== 'Renda Fixa',
+);
+
+/** Variable-income sector options for the Renda Variável creation flow. */
+export const VARIABLE_INCOME_SECTORS = INVESTMENT_SECTORS.filter(
+  (sector) =>
+    sector !== 'FIIs' &&
+    sector !== 'Renda Fixa' &&
+    !sector.startsWith('Renda Fixa — '),
+);

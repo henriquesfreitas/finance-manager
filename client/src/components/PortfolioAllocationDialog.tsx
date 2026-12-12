@@ -3,6 +3,12 @@ import { PieChart } from 'lucide-react';
 import type { InvestmentListItem } from '@/types/investment';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import {
+  getInvestmentCurrentTotal,
+  getInvestmentDisplayName,
+  getInvestmentUnitPrice,
+  isFixedIncomeSector,
+} from '@/lib/investment-helpers';
 
 const GROUPS = [
   { name: 'Renda Fixa', color: '#2563eb' },
@@ -43,7 +49,11 @@ interface AllocationChange {
 }
 
 function investmentGroup(investment: InvestmentListItem): AllocationGroupName {
-  if (investment.type === 'TREASURY' || investment.sector === 'Renda Fixa') return 'Renda Fixa';
+  if (
+    investment.type === 'TREASURY'
+    || investment.type === 'FIXED_INCOME'
+    || isFixedIncomeSector(investment.sector)
+  ) return 'Renda Fixa';
   if (
     investment.sector === 'FIIs'
     || investment.sector?.startsWith('FIIs — ')
@@ -56,17 +66,16 @@ function investmentGroup(investment: InvestmentListItem): AllocationGroupName {
 }
 
 function currentUnitPrice(investment: InvestmentListItem): number | null {
-  const value = investment.type === 'TREASURY'
-    ? (investment.currentValue !== null ? Number(investment.currentValue) : null)
-    : (investment.quote?.currentPrice ?? null);
+  const value = getInvestmentUnitPrice(investment);
   return value !== null && Number.isFinite(value) ? value : null;
 }
 
 function positionValue(investment: InvestmentListItem): number {
+  const currentTotal = getInvestmentCurrentTotal(investment);
+  if (currentTotal !== null && Number.isFinite(currentTotal)) return currentTotal;
   const quantity = Number(investment.position.quantity);
   const averagePrice = Number(investment.position.averagePrice);
-  const currentPrice = currentUnitPrice(investment);
-  return currentPrice !== null ? quantity * currentPrice : quantity * averagePrice;
+  return quantity * averagePrice;
 }
 
 function buildAllocation(totals: Map<AllocationGroupName, number>): AllocationGroup[] {
@@ -102,7 +111,7 @@ function createProjection(investments: InvestmentListItem[]): Projection {
 
     totals.set(group, (totals.get(group) ?? 0) + Math.max(0, value));
     if (transactionImpact !== 0) {
-      impacts.set(group, [...(impacts.get(group) ?? []), { ticker: investment.ticker, value: transactionImpact }]);
+      impacts.set(group, [...(impacts.get(group) ?? []), { ticker: getInvestmentDisplayName(investment), value: transactionImpact }]);
     }
   }
 

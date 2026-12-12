@@ -6,7 +6,9 @@ import type { InvestmentListItem } from '@/types/investment';
 import { InvestmentTable } from '@/components/InvestmentTable';
 
 vi.mock('@/components/EditablePriceCell', () => ({
-  EditablePriceCell: ({ value }: { value: number | null }) => <span>{value ?? '—'}</span>,
+  EditablePriceCell: ({ value, ariaLabel }: { value: number | null; ariaLabel?: string }) => (
+    <span aria-label={ariaLabel}>{value ?? '—'}</span>
+  ),
 }));
 
 vi.mock('@/hooks/useInvestments', () => ({
@@ -315,4 +317,50 @@ describe('InvestmentTable portfolio daily variation', () => {
     expect(within(dialog).getByText(/Uses current quantities for 1 of 2 stock holdings with available history/)).toBeInTheDocument();
     expect(within(dialog).queryByText('No portfolio price history available.')).not.toBeInTheDocument();
   }, 30_000);
+});
+
+describe('InvestmentTable fixed income rendering', () => {
+  it('renders grouped CDB with editable total currentValue, exact profit/variation, and Debênture with unit currentValue', () => {
+    renderInvestmentTable([
+      makeInvestment({
+        id: 'cdb-1',
+        ticker: 'CDB-BANCO-INTER-DI',
+        displayName: 'CDB Banco Inter DI',
+        type: 'FIXED_INCOME',
+        fixedIncomeType: 'CDB',
+        sector: 'Renda Fixa — CDB',
+        currentValue: '15744.66',
+        position: { quantity: '15000', averagePrice: '1' },
+        quote: null,
+        targetBuyQuantity: null,
+      }),
+      makeInvestment({
+        id: 'deb-1',
+        ticker: 'PETR17',
+        displayName: 'Debênture Petrobras',
+        type: 'FIXED_INCOME',
+        fixedIncomeType: 'DEBENTURE',
+        sector: 'Renda Fixa — Debênture',
+        currentValue: '1100',
+        position: { quantity: '2', averagePrice: '1000' },
+        quote: null,
+        targetBuyQuantity: null,
+      }),
+    ]);
+
+    const table = screen.getAllByRole('table')[0]!;
+
+    const cdbRow = within(table).getAllByRole('row').find((r) => r.textContent?.includes('CDB Banco Inter DI'))!;
+    expect(within(cdbRow).getByLabelText('Edit Current Total for CDB Banco Inter DI')).toHaveTextContent('15744.66');
+    expect(within(cdbRow).getByText('R$ 15.000,00')).toBeInTheDocument();
+    expect(within(cdbRow).getByText('R$ 744,66')).toBeInTheDocument();
+    expect(within(cdbRow).getByText('+4.96%')).toBeInTheDocument();
+
+    const debRow = within(table).getAllByRole('row').find((r) => r.textContent?.includes('Debênture Petrobras'))!;
+    expect(within(debRow).getByLabelText('Edit Current Value for Debênture Petrobras')).toHaveTextContent('1100');
+    expect(within(debRow).getByText('R$ 2.000,00')).toBeInTheDocument();
+    expect(within(debRow).getByText('R$ 2.200,00')).toBeInTheDocument();
+    expect(within(debRow).getByText('R$ 200,00')).toBeInTheDocument();
+    expect(within(debRow).getByText('+10.00%')).toBeInTheDocument();
+  });
 });

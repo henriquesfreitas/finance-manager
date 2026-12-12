@@ -18,12 +18,17 @@ import { getRecommendationColorClass } from '@/lib/recommendation';
 import type { CommentItem } from '@/types/comment';
 import type { ArchivedInvestmentItem, InvestmentListItem } from '@/types/investment';
 import {
-  calculateCurrentTotal,
   calculatePortfolioWeight,
   calculateProfit,
   calculateTotalInvested,
   calculateTotalVariation,
 } from '@/lib/investment-calculator';
+import {
+  getInvestmentCurrentTotal,
+  getInvestmentDisplayName,
+  getInvestmentUnitPrice,
+  isPrincipalBasedFixedIncome,
+} from '@/lib/investment-helpers';
 import { formatQuantity } from '@/lib/utils';
 import { sanitizeCommentHtml } from '@/lib/sanitize-comment-html';
 
@@ -398,11 +403,13 @@ export function CommentModal({
 
   if (!investmentId || !ticker) return null;
 
+  const displayTitle = investment ? getInvestmentDisplayName(investment) : ticker;
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[1100px]">
         <DialogHeader className="flex-row items-center justify-between space-y-0 pr-8">
-          <DialogTitle>{ticker}</DialogTitle>
+          <DialogTitle>{displayTitle}</DialogTitle>
           {onOpenOrders && activeInvestments.some((item) => item.id === investmentId) && (
             <Button
               type="button"
@@ -418,7 +425,7 @@ export function CommentModal({
         </DialogHeader>
 
         <div className="grid gap-5 py-2">
-          <TickerOrderHistory key={`${investmentId}-${open}`} investmentId={investmentId} ticker={ticker} />
+          <TickerOrderHistory key={`${investmentId}-${open}`} investmentId={investmentId} ticker={displayTitle} />
           {investment && (
             <section className="rounded-lg border">
               <Button
@@ -475,12 +482,12 @@ function TickerInvestmentDetails({
   const averagePrice = Number(investment.position.averagePrice);
   const hasPosition = quantity > 0;
   const isArchived = investment.archivedAt !== null;
+  const isPrincipal = isPrincipalBasedFixedIncome(investment);
   const quote = 'quote' in investment ? investment.quote : null;
-  const currentPrice = investment.type === 'TREASURY'
-    ? investment.currentValue !== null ? Number(investment.currentValue) : null
-    : quote?.currentPrice ?? null;
+  const valuationTarget = { ...investment, quote };
+  const currentPrice = getInvestmentUnitPrice(valuationTarget);
   const totalInvested = calculateTotalInvested(quantity, averagePrice);
-  const currentTotal = calculateCurrentTotal(quantity, currentPrice);
+  const currentTotal = getInvestmentCurrentTotal(valuationTarget);
   const profit = calculateProfit(currentTotal, totalInvested);
   const totalVariation = calculateTotalVariation(profit, totalInvested);
   const dailyVariation = investment.type === 'STOCK' && hasPosition
@@ -498,11 +505,8 @@ function TickerInvestmentDetails({
   const portfolioCurrentTotal = activeInvestments.reduce((total, item) => {
     const itemQuantity = Number(item.position.quantity);
     const itemAveragePrice = Number(item.position.averagePrice);
-    const itemPrice = item.type === 'TREASURY'
-      ? item.currentValue !== null ? Number(item.currentValue) : null
-      : item.quote?.currentPrice ?? null;
     return total + (
-      calculateCurrentTotal(itemQuantity, itemPrice)
+      getInvestmentCurrentTotal(item)
       ?? calculateTotalInvested(itemQuantity, itemAveragePrice)
     );
   }, 0);
@@ -521,11 +525,11 @@ function TickerInvestmentDetails({
     <div className="grid gap-3 border-t px-3 py-3">
       {investment.type === 'STOCK' && <PriceHistoryChart investmentId={investmentId} />}
       <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3">
-        <DetailField label="Ticker" value={investment.ticker} />
+        <DetailField label="Ticker" value={getInvestmentDisplayName(investment)} />
         <DetailField label="Sector" value={sector ?? '—'} />
-        <DetailField label="Quantity" value={hasPosition ? formatQuantity(quantity) : '—'} />
+        <DetailField label="Quantity" value={hasPosition && !isPrincipal ? formatQuantity(quantity) : '—'} />
         <DetailField label="Average price" value={hasPosition && investment.type === 'STOCK' ? formatCurrency(averagePrice) : '—'} />
-        <DetailField label="Price now" value={formatCurrency(currentPrice)} />
+        <DetailField label="Price now" value={isPrincipal ? '—' : formatCurrency(currentPrice)} />
         <DetailField
           label="Daily variation"
           value={investment.type === 'STOCK' && hasPosition ? formatPercent(dailyVariation) : '—'}

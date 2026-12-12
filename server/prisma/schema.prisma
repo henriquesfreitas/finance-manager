@@ -43,9 +43,14 @@ model Investment {
   targetSellQuantity Decimal?      @db.Decimal(18, 8)
   // User-assigned recommendation score from 1 (lowest) to 5 (best).
   recommendation   Int?
-  // Manually-entered current value — used for non-STOCK assets (e.g. Tesouro Direto).
+  // Manually-entered current value — used for non-STOCK assets (Tesouro Direto and Fixed Income).
+  // For TREASURY and DEBENTURE this is the unit price; for CDB/LCI/LCA it is the total current value.
   // Null means "not set yet"; the UI shows N/A in that case.
   currentValue    Decimal?         @db.Decimal(18, 8)
+  // Human-readable name for FIXED_INCOME investments (e.g. "CDB Banco Inter DI").
+  displayName     String?          @db.VarChar(120)
+  // Subtype for FIXED_INCOME investments (CDB, LCI, LCA, DEBENTURE).
+  fixedIncomeType FixedIncomeType?
   // FK to treasury product catalog — only populated when type = TREASURY.
   treasuryProductId String?
   treasuryProduct   TreasuryProduct? @relation(fields: [treasuryProductId], references: [id])
@@ -65,9 +70,13 @@ model Order {
   quantity     Decimal    @db.Decimal(18, 8)
   price        Decimal    @db.Decimal(18, 8)
   orderDate    DateTime   @db.Date
-  // Contracted rate at purchase time — relevant for TREASURY orders (e.g. 6.5 for IPCA+ 6.5%).
+  // Contracted rate at purchase time — relevant for TREASURY and FIXED_INCOME orders (e.g. 6.5 or 100).
   // Null for STOCK orders or when not recorded.
   contractedRate     Decimal? @db.Decimal(5, 2)
+  // Optional contract or B3 code for FIXED_INCOME orders (e.g. CDB52675207, PETR17).
+  code               String?  @db.VarChar(50)
+  // Optional maturity date per order tranche (e.g. CDB/LCI/LCA/Debênture maturity).
+  maturityDate       DateTime? @db.Date
   // Snapshot of the weighted average price (preço médio) at the time a SELL order was created.
   // Auto-populated by the service on SELL create; null for BUY/BONUS/SPLIT and historical sells.
   // Editable by the user after creation (e.g. to correct a wrong PM).
@@ -132,6 +141,14 @@ enum OrderType {
 enum AssetType {
   STOCK
   TREASURY
+  FIXED_INCOME
+}
+
+enum FixedIncomeType {
+  CDB
+  LCI
+  LCA
+  DEBENTURE
 }
 
 enum BillPayer {

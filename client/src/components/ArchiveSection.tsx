@@ -16,6 +16,11 @@ import type { ArchivedInvestmentItem } from '@/types/investment';
 import type { OrderListItem, OrderType } from '@/types/order';
 import { formatQuantity } from '@/lib/utils';
 import { getRecommendationColorClass } from '@/lib/recommendation';
+import {
+  getInvestmentDisplayName,
+  isManualPriceAsset,
+  isPrincipalBasedFixedIncome,
+} from '@/lib/investment-helpers';
 
 /** Formats a number as BRL currency. */
 function formatCurrency(value: number): string {
@@ -114,6 +119,9 @@ function ArchivedInvestmentRows({
   onToggle,
   onTickerClick,
 }: ArchivedInvestmentRowsProps): React.JSX.Element {
+  const displayName = getInvestmentDisplayName(investment);
+  const isManual = isManualPriceAsset(investment);
+  const isPrincipal = isPrincipalBasedFixedIncome(investment);
   const quantity = formatQuantity(parseFloat(investment.position.quantity));
   const averagePrice = parseFloat(investment.position.averagePrice);
   const archivedDate = formatDate(investment.archivedAt);
@@ -126,7 +134,7 @@ function ArchivedInvestmentRows({
             variant="ghost"
             size="sm"
             className="h-6 w-6 p-0"
-            aria-label={isExpanded ? `Collapse ${investment.ticker}` : `Expand ${investment.ticker}`}
+            aria-label={isExpanded ? `Collapse ${displayName}` : `Expand ${displayName}`}
             onClick={(e) => {
               // Prevent double-firing since the row itself also calls onToggle
               e.stopPropagation();
@@ -143,20 +151,20 @@ function ArchivedInvestmentRows({
         <TableCell className="font-medium">
           <button
             className={`cursor-pointer underline-offset-2 hover:underline focus-visible:outline-none focus-visible:underline ${getRecommendationColorClass(investment.recommendation)}`}
-            onClick={(e) => { e.stopPropagation(); onTickerClick(investment.id, investment.ticker, investment.sector, investment.recommendation); }}
-            aria-label={`View comments for ${investment.ticker}`}
+            onClick={(e) => { e.stopPropagation(); onTickerClick(investment.id, displayName, investment.sector, investment.recommendation); }}
+            aria-label={`View comments for ${displayName}`}
           >
-            {investment.ticker}
+            {displayName}
           </button>
         </TableCell>
-        <TableCell className="text-right">{quantity}</TableCell>
-        <TableCell className="text-right">{formatCurrency(averagePrice)}</TableCell>
+        <TableCell className="text-right">{isPrincipal ? '—' : quantity}</TableCell>
+        <TableCell className="text-right">{isManual ? '—' : formatCurrency(averagePrice)}</TableCell>
         <TableCell className="text-right">{archivedDate}</TableCell>
       </TableRow>
       {isExpanded && (
         <TableRow>
           <TableCell colSpan={5} className="bg-muted/30 p-0">
-            <OrderHistorySubRow investmentId={investment.id} ticker={investment.ticker} />
+            <OrderHistorySubRow investmentId={investment.id} ticker={displayName} />
           </TableCell>
         </TableRow>
       )}

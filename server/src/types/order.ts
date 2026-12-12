@@ -1,4 +1,4 @@
-import type { AssetType, MarketQuote } from './investment.js';
+import type { AssetType, FixedIncomeType, MarketQuote } from './investment.js';
 
 /**
  * Types for the order domain (v2).
@@ -21,8 +21,12 @@ export interface CreateOrderInput {
   price: number;
   /** ISO date string (YYYY-MM-DD); future dates are allowed after client confirmation */
   orderDate: string;
-  /** Contracted rate at purchase time — for TREASURY orders (e.g. 6.5 for IPCA+ 6.5%). Optional. */
+  /** Contracted rate at purchase time — for TREASURY and FIXED_INCOME orders (e.g. 6.5 or 100). Optional. */
   contractedRate?: number | null;
+  /** Optional contract or B3 code (e.g. CDB52675207, PETR17). */
+  code?: string | null;
+  /** Optional maturity date per order tranche (YYYY-MM-DD). */
+  maturityDate?: string | null;
   /**
    * Weighted average price (preço médio) at sell time — only relevant for SELL orders.
    * When omitted on create, the service auto-computes it from order history.
@@ -45,6 +49,10 @@ export interface UpdateOrderInput {
   orderDate?: string;
   /** Contracted rate — pass null to clear it */
   contractedRate?: number | null;
+  /** Contract or B3 code — pass null to clear it */
+  code?: string | null;
+  /** Maturity date (YYYY-MM-DD) — pass null to clear it */
+  maturityDate?: string | null;
   /** Weighted average price snapshot at sell time — pass null to clear it */
   averagePriceAtSell?: number | null;
 }
@@ -66,6 +74,10 @@ export interface OrderRecord {
   orderDate: string;
   /** Contracted rate at purchase time, e.g. "6.50". Null for STOCK orders or when not recorded. */
   contractedRate: string | null;
+  /** Optional contract or B3 code, e.g. "CDB52675207". Null when not recorded. */
+  code: string | null;
+  /** Optional maturity date (YYYY-MM-DD). Null when not recorded. */
+  maturityDate: string | null;
   /**
    * Weighted average price (preço médio) snapshot at the time this SELL order was created.
    * Null for BUY/BONUS/SPLIT orders and for historical SELL orders without a recorded PM.
@@ -112,6 +124,10 @@ export interface EnrichedInvestment {
   recommendation: number | null;
   /** Manually-entered current value for non-STOCK assets. Null when not set. */
   currentValue: string | null;
+  /** Human-readable name for FIXED_INCOME investments. Null for STOCK and TREASURY. */
+  displayName: string | null;
+  /** Subtype for FIXED_INCOME investments. Null for STOCK and TREASURY. */
+  fixedIncomeType: FixedIncomeType | null;
   treasuryProductId: string | null;
   /** Full display name from the treasury product catalog; null for STOCK. */
   treasuryProductName: string | null;
@@ -119,7 +135,7 @@ export interface EnrichedInvestment {
   updatedAt: string;
   /** Computed from order history at query time — never stored. */
   position: ComputedPosition;
-  /** null for TREASURY assets or when Yahoo Finance is unavailable. */
+  /** null for non-STOCK assets or when Yahoo Finance is unavailable. */
   quote: MarketQuote | null;
 }
 
@@ -139,6 +155,8 @@ export interface ArchivedInvestment {
   targetSellQuantity?: string | null;
   recommendation: number | null;
   currentValue: string | null;
+  displayName: string | null;
+  fixedIncomeType: FixedIncomeType | null;
   treasuryProductId: string | null;
   treasuryProductName: string | null;
   createdAt: string;

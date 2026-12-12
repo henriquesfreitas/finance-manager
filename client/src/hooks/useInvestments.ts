@@ -19,6 +19,8 @@ import {
   updateTargetPrices,
   fetchTreasuryProducts,
   createTreasuryInvestment,
+  createFixedIncomeInvestment,
+  type CreateFixedIncomeInvestmentPayload,
   updateCurrentValue,
 } from '../services/investment-api-client';
 import type {
@@ -251,6 +253,25 @@ export function useCreateTreasuryInvestment(): UseMutationResult<InvestmentRecor
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (treasuryProductId: string) => createTreasuryInvestment(treasuryProductId),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ACTIVE_INVESTMENTS_QUERY_KEY }),
+  });
+}
+
+/** Input shape for creating a FIXED_INCOME investment. */
+export type CreateFixedIncomeInvestmentInput = CreateFixedIncomeInvestmentPayload;
+
+/**
+ * Creates a new FIXED_INCOME investment (CDB, LCI, LCA, Debênture).
+ * Invalidates the active investments list on success.
+ */
+export function useCreateFixedIncomeInvestment(): UseMutationResult<
+  InvestmentRecord,
+  Error,
+  CreateFixedIncomeInvestmentInput
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: CreateFixedIncomeInvestmentInput) => createFixedIncomeInvestment(payload),
     onSuccess: () => qc.invalidateQueries({ queryKey: ACTIVE_INVESTMENTS_QUERY_KEY }),
   });
 }

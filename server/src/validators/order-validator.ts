@@ -25,10 +25,27 @@ export const createOrderSchema = z.object({
     .string()
     .date(),
 
-  // Contracted rate at purchase time — optional, treasury-only (e.g. 6.5 for IPCA+ 6.5%)
+  // Contracted rate at purchase time — optional, for TREASURY and FIXED_INCOME orders (e.g. 6.5 or 100)
   contractedRate: z
     .number()
     .positive('contractedRate must be greater than 0')
+    .max(999.99, 'contractedRate must be at most 999.99')
+    .nullable()
+    .optional(),
+
+  // Optional contract or B3 code (e.g. CDB52675207, PETR17)
+  code: z
+    .string()
+    .trim()
+    .max(50, 'code must be at most 50 characters')
+    .transform((v) => (v.length === 0 ? null : v.toUpperCase()))
+    .nullable()
+    .optional(),
+
+  // Optional maturity date per order tranche (YYYY-MM-DD)
+  maturityDate: z
+    .string()
+    .date()
     .nullable()
     .optional(),
 
@@ -107,6 +124,23 @@ export const updateOrderSchema = z.object({
   contractedRate: z
     .number()
     .positive('contractedRate must be greater than 0')
+    .max(999.99, 'contractedRate must be at most 999.99')
+    .nullable()
+    .optional(),
+
+  // Pass null or empty string to clear a previously recorded code
+  code: z
+    .string()
+    .trim()
+    .max(50, 'code must be at most 50 characters')
+    .transform((v) => (v.length === 0 ? null : v.toUpperCase()))
+    .nullable()
+    .optional(),
+
+  // Pass null to clear a previously recorded maturity date
+  maturityDate: z
+    .string()
+    .date()
     .nullable()
     .optional(),
 

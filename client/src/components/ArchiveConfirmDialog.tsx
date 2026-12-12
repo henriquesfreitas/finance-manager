@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { useArchiveInvestment } from '../hooks/useInvestments';
 import type { InvestmentListItem } from '../types/investment';
+import { getInvestmentDisplayName } from '../lib/investment-helpers';
 
 interface ArchiveConfirmDialogProps {
   open: boolean;
@@ -42,12 +43,13 @@ export function ArchiveConfirmDialog({
 
   if (!investment) return null;
 
-  const { ticker, id } = investment;
+  const { id } = investment;
+  const displayName = getInvestmentDisplayName(investment);
 
   function handleConfirm(): void {
     mutation.mutate(id, {
       onSuccess: () => {
-        toast.success(`${ticker} has been archived`);
+        toast.success(`${displayName} has been archived`);
         onSuccess?.();
         onOpenChange(false);
       },
@@ -62,9 +64,9 @@ export function ArchiveConfirmDialog({
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Archive {ticker}?</AlertDialogTitle>
+          <AlertDialogTitle>Archive {displayName}?</AlertDialogTitle>
           <AlertDialogDescription>
-            <strong>{ticker}</strong> will be removed from your active portfolio. Your full order
+            <strong>{displayName}</strong> will be removed from your active portfolio. Your full order
             history will be preserved and you can view this investment in the archive section at any
             time.
           </AlertDialogDescription>
