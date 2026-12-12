@@ -611,6 +611,22 @@ describe('createFixedIncomeInvestment', () => {
     expect(result.sector).toBe('Renda Fixa — CDB');
   });
 
+  it('trims separator runs from the derived slug and its 40-char cut', async () => {
+    const create = vi.fn().mockResolvedValue(makeRow({ type: 'FIXED_INCOME', fixedIncomeType: 'LCI' }));
+    const db = makeFakePrisma({ findUnique: vi.fn().mockResolvedValue(null), create });
+    const service = createInvestmentService(db);
+
+    await service.createFixedIncomeInvestment({ fixedIncomeType: 'LCI', displayName: '--- Banco XP !!! ---' });
+    // 'LCI-' + 35 chars puts a separator exactly at the 40-char boundary.
+    await service.createFixedIncomeInvestment({
+      fixedIncomeType: 'LCI',
+      displayName: `${'A'.repeat(35)} ${'B'.repeat(10)}`,
+    });
+
+    expect(create.mock.calls[0]?.[0].data.ticker).toBe('LCI-BANCO-XP');
+    expect(create.mock.calls[1]?.[0].data.ticker).toBe(`LCI-${'A'.repeat(35)}`);
+  });
+
   it('uses custom ticker when supplied and maps DEBENTURE to Renda Fixa — Debênture', async () => {
     const created = makeRow({
       ticker: 'PETR17',

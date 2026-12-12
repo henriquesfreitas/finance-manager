@@ -88,12 +88,12 @@ function toRecord(row: InvestmentRow): InvestmentRecord {
  * when the caller does not provide an explicit ticker (e.g. "CDB Banco Inter DI" -> "CDB-BANCO-INTER-DI").
  */
 function slugifyFixedIncomeTicker(fixedIncomeType: FixedIncomeType, displayName: string): string {
-  const base = displayName
+  const normalized = displayName
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toUpperCase()
-    .replace(/[^A-Z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
+    .replace(/[^A-Z0-9]+/g, '-');
+  const base = trimDashes(normalized);
 
   const prefixed =
     base === fixedIncomeType || base.startsWith(`${fixedIncomeType}-`)
@@ -102,7 +102,19 @@ function slugifyFixedIncomeTicker(fixedIncomeType: FixedIncomeType, displayName:
         ? `${fixedIncomeType}-${base}`
         : fixedIncomeType;
 
-  return prefixed.slice(0, 40).replace(/-+$/, '') || fixedIncomeType;
+  return trimDashes(prefixed.slice(0, 40)) || fixedIncomeType;
+}
+
+/**
+ * Strips leading/trailing '-' with a linear scan. A regex like /-+$/ backtracks
+ * quadratically on long dash runs, and displayName is user-controlled input.
+ */
+function trimDashes(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value[start] === '-') start++;
+  while (end > start && value[end - 1] === '-') end--;
+  return value.slice(start, end);
 }
 
 /** Computes the position from order rows and serialises to Decimal strings. */
