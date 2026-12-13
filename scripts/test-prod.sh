@@ -36,26 +36,31 @@ notify_failure() {
     return "$status"
   fi
 
-  ERROR_TAIL="$(tail -c 2800 "$OUTPUT_FILE")"
   RUN_AT="$(date --iso-8601=seconds)"
-  export RUN_SOURCE RUN_AT STATUS="$status" ERROR_TAIL
+  export RUN_SOURCE RUN_AT CURRENT_STEP OUTPUT_FILE STATUS="$status"
   if python3 - <<'PY'
 import json
 import os
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 token = os.environ["TELEGRAM_BOT_TOKEN"]
 chat_id = os.environ["TELEGRAM_CHAT_ID"]
+# Read bytes directly and decode with replacement so slicing never splits a
+# multi-byte UTF-8 character (e.g. Vitest symbols) into an invalid surrogate.
+raw_output = Path(os.environ["OUTPUT_FILE"]).read_bytes()
+error_tail = raw_output[-2800:].decode("utf-8", errors="replace")
 message = (
     f"Finance Manager production tests FAILED ({os.environ['RUN_SOURCE']})\n"
+    f"Step: {os.environ['CURRENT_STEP']}\n"
     f"Time: {os.environ['RUN_AT']}\n"
     f"Exit code: {os.environ['STATUS']}\n\n"
-    f"Last test output:\n{os.environ['ERROR_TAIL']}"
+    f"Last test output:\n{error_tail}"
 )
 request = urllib.request.Request(
     f"https://api.telegram.org/bot{token}/sendMessage",
-    data=json.dumps({"chat_id": chat_id, "text": message}).encode(),
+    data=json.dumps({"chat_id": chat_id, "text": message}).encode("utf-8"),
     headers={"Content-Type": "application/json"},
     method="POST",
 )
