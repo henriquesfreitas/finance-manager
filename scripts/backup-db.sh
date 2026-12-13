@@ -66,7 +66,7 @@ psql_query_csv() {
     psql -v ON_ERROR_STOP=1 -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" -t -A -F '|'
 }
 
-backup_tables=(investments orders comments portfolio_comments treasury_products admin_users budgets budget_items bills bill_month_settlements concursos concurso_search_runs concurso_search_source_logs)
+backup_tables=(investments orders comments portfolio_comments treasury_products admin_users budgets budget_items bills bill_month_settlements concursos concurso_search_runs concurso_search_source_logs promotion_watches promotion_price_checks)
 
 # ── send_email <subject> <html_body> ─────────────────────────────────────────
 send_email() {
@@ -246,7 +246,9 @@ LATEST_CHANGE=$(psql_query '
     || (SELECT md5(COALESCE(string_agg(to_jsonb(s)::text, '"'"''"'"' ORDER BY s.month), '"'"''"'"')) FROM bill_month_settlements AS s) || '"'"'|'"'"'
     || (SELECT md5(COALESCE(string_agg(to_jsonb(co)::text, '"'"''"'"' ORDER BY co.id), '"'"''"'"')) FROM concursos AS co) || '"'"'|'"'"'
     || (SELECT md5(COALESCE(string_agg(to_jsonb(cr)::text, '"'"''"'"' ORDER BY cr.id), '"'"''"'"')) FROM concurso_search_runs AS cr) || '"'"'|'"'"'
-    || (SELECT md5(COALESCE(string_agg(to_jsonb(cs)::text, '"'"''"'"' ORDER BY cs.id), '"'"''"'"')) FROM concurso_search_source_logs AS cs)
+    || (SELECT md5(COALESCE(string_agg(to_jsonb(cs)::text, '"'"''"'"' ORDER BY cs.id), '"'"''"'"')) FROM concurso_search_source_logs AS cs) || '"'"'|'"'"'
+    || (SELECT md5(COALESCE(string_agg(to_jsonb(pw)::text, '"'"''"'"' ORDER BY pw.id), '"'"''"'"')) FROM promotion_watches AS pw) || '"'"'|'"'"'
+    || (SELECT md5(COALESCE(string_agg(to_jsonb(pc)::text, '"'"''"'"' ORDER BY pc.id), '"'"''"'"')) FROM promotion_price_checks AS pc)
   FROM (
     SELECT MAX("updatedAt") AS latest FROM investments
     UNION ALL
@@ -273,6 +275,10 @@ LATEST_CHANGE=$(psql_query '
     SELECT MAX("updatedAt") AS latest FROM concurso_search_runs
     UNION ALL
     SELECT MAX("createdAt") AS latest FROM concurso_search_source_logs
+    UNION ALL
+    SELECT MAX("updatedAt") AS latest FROM promotion_watches
+    UNION ALL
+    SELECT MAX("checkedAt") AS latest FROM promotion_price_checks
   ) sub;
 ' 2>&1) || { send_failure_email "Could not query database: ${LATEST_CHANGE}"; exit 1; }
 
@@ -353,6 +359,8 @@ ACTIVITY_COUNTS=$(psql_query_csv '
     UNION ALL SELECT '"'"'concursos'"'"', COUNT(*) FILTER (WHERE "createdAt" >= NOW() - INTERVAL '"'"'6 hours'"'"'), COUNT(*) FILTER (WHERE "updatedAt" >= NOW() - INTERVAL '"'"'6 hours'"'"' AND "createdAt" < NOW() - INTERVAL '"'"'6 hours'"'"') FROM concursos
     UNION ALL SELECT '"'"'concurso_search_runs'"'"', COUNT(*) FILTER (WHERE "createdAt" >= NOW() - INTERVAL '"'"'6 hours'"'"'), COUNT(*) FILTER (WHERE "updatedAt" >= NOW() - INTERVAL '"'"'6 hours'"'"' AND "createdAt" < NOW() - INTERVAL '"'"'6 hours'"'"') FROM concurso_search_runs
     UNION ALL SELECT '"'"'concurso_search_source_logs'"'"', COUNT(*) FILTER (WHERE "createdAt" >= NOW() - INTERVAL '"'"'6 hours'"'"'), 0 FROM concurso_search_source_logs
+    UNION ALL SELECT '"'"'promotion_watches'"'"', COUNT(*) FILTER (WHERE "createdAt" >= NOW() - INTERVAL '"'"'6 hours'"'"'), COUNT(*) FILTER (WHERE "updatedAt" >= NOW() - INTERVAL '"'"'6 hours'"'"' AND "createdAt" < NOW() - INTERVAL '"'"'6 hours'"'"') FROM promotion_watches
+    UNION ALL SELECT '"'"'promotion_price_checks'"'"', COUNT(*) FILTER (WHERE "checkedAt" >= NOW() - INTERVAL '"'"'6 hours'"'"'), 0 FROM promotion_price_checks
   ) counts
   ORDER BY table_name;
 ' 2>/dev/null || echo "")

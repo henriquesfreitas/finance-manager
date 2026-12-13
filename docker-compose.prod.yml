@@ -38,6 +38,9 @@ services:
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
       GEMINI_FALLBACK_MODEL: ${GEMINI_FALLBACK_MODEL:-gemini-3.1-flash-lite}
+      SERPAPI_API_KEY: ${SERPAPI_API_KEY:-}
+      SCRAPER_API_KEY: ${SCRAPER_API_KEY:-}
+      PROMO_FETCH_MODE: ${PROMO_FETCH_MODE:-direct-first}
     healthcheck:
       test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3000/health"]
       interval: 30s

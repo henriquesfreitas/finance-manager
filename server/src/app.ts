@@ -11,6 +11,7 @@ import { createBillRouter } from './routes/bill-routes.js';
 import { createBudgetRouter } from './routes/budget-routes.js';
 import { createNewsRouter } from './routes/news-routes.js';
 import { createConcursoRouter } from './routes/concurso-routes.js';
+import { createPromotionRouter } from './routes/promotion-routes.js';
 import { createAuthService } from './services/auth-service.js';
 import { createAuthMiddleware } from './middleware/auth-middleware.js';
 import { createCsrfMiddleware } from './middleware/csrf-middleware.js';
@@ -66,6 +67,8 @@ export function createApp(): Application {
   if (process.env['NODE_ENV'] !== 'production') {
     app.post('/api/test/reset', async (_req: Request, res: Response) => {
       // Comments and orders must be deleted before investments (ON DELETE RESTRICT)
+      await prisma.promotionPriceCheck.deleteMany({});
+      await prisma.promotionWatch.deleteMany({});
       await prisma.concursoSearchSourceLog.deleteMany({});
       await prisma.concursoSearchRun.deleteMany({});
       await prisma.concurso.deleteMany({});
@@ -92,6 +95,7 @@ export function createApp(): Application {
   app.use('/api/bills', requirePermission('BILLS_CONTROL'));
   app.use('/api/budgets', requirePermission('BUDGET'));
   app.use('/api/concursos', requirePermission('CONCURSOS'));
+  app.use('/api/promotions', requirePermission('PROMOTIONS'));
   app.use('/api', createInvestmentRouter());
   app.use('/api', createOrderRouter());
   app.use('/api', createCommentRouter());
@@ -100,6 +104,7 @@ export function createApp(): Application {
   app.use('/api', createBillRouter());
   app.use('/api', createBudgetRouter());
   app.use('/api', createConcursoRouter());
+  app.use('/api', createPromotionRouter());
 
   // ── Error handler (must be last) ─────────────────────────────────────────
   // eslint-disable-next-line @typescript-eslint/no-unused-vars

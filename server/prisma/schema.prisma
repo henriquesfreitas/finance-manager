@@ -185,6 +185,7 @@ enum AppPermission {
   BUDGET
   ADMIN
   CONCURSOS
+  PROMOTIONS
 }
 
 model Budget {
@@ -362,4 +363,67 @@ model ConcursoSearchSourceLog {
 
   @@index([runId, sourceKey])
   @@map("concurso_search_source_logs")
+}
+
+enum PromotionStore {
+  AMAZON_BR
+  MAGALU
+  OTHER
+}
+
+enum PromotionStatus {
+  ACTIVE
+  BOUGHT
+  ARCHIVED
+}
+
+enum PromotionFetchStatus {
+  NEVER_CHECKED
+  OK
+  OUT_OF_STOCK
+  BLOCKED
+  ERROR
+}
+
+model PromotionWatch {
+  id                String                @id @default(uuid())
+  name              String                @db.VarChar(200)
+  url               String                @db.VarChar(2048)
+  store             PromotionStore        @default(OTHER)
+  externalId        String?               @db.VarChar(100)
+  targetPrice       Decimal               @db.Decimal(18, 2)
+  currentPrice      Decimal?              @db.Decimal(18, 2)
+  lowestPrice       Decimal?              @db.Decimal(18, 2)
+  lowestPriceAt     DateTime?
+  lastCheckedAt     DateTime?
+  lastFetchStatus   PromotionFetchStatus  @default(NEVER_CHECKED)
+  lastFetchProvider String?               @db.VarChar(50)
+  lastFetchError    String?               @db.VarChar(500)
+  lastAlertedPrice  Decimal?              @db.Decimal(18, 2)
+  lastAlertedAt     DateTime?
+  notes             String?               @db.VarChar(1000)
+  status            PromotionStatus       @default(ACTIVE)
+  boughtAt          DateTime?
+  boughtPrice       Decimal?              @db.Decimal(18, 2)
+  archivedAt        DateTime?
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+  checks            PromotionPriceCheck[]
+
+  @@index([status, createdAt])
+  @@map("promotion_watches")
+}
+
+model PromotionPriceCheck {
+  id           String               @id @default(uuid())
+  watchId      String
+  watch        PromotionWatch       @relation(fields: [watchId], references: [id], onDelete: Cascade)
+  price        Decimal?             @db.Decimal(18, 2)
+  status       PromotionFetchStatus
+  provider     String               @db.VarChar(50)
+  errorMessage String?              @db.VarChar(500)
+  checkedAt    DateTime             @default(now())
+
+  @@index([watchId, checkedAt])
+  @@map("promotion_price_checks")
 }

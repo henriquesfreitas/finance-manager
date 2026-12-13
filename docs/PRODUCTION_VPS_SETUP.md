@@ -88,6 +88,7 @@ The current VPS runs Ubuntu cron in UTC and its cron package does not apply per-
 | Database backup | Every 6 hours (host timezone, UTC on the current VPS) |
 | Price target alerts | 14:00 UTC Monday and Thursday (11:00 São Paulo time) |
 | IT Concursos search | 12:00 UTC Monday through Friday (09:00 São Paulo time) |
+| Promotion price alerts | 12:15 UTC daily (09:15 São Paulo time) |
 | Isolated production tests | 06:00 UTC daily (03:00 São Paulo time) |
 | Let's Encrypt renewal and Nginx reload | 07:00 UTC daily (04:00 São Paulo time), only when a certificate renewal config exists |
 
@@ -115,7 +116,7 @@ The script `scripts/backup-db.sh` runs a PostgreSQL dump and uploads it to Cloud
 
 ### How it works
 
-- Queries the latest change across `investments`, `orders`, `comments`, `portfolio_comments`, `treasury_products`, `admin_users`, `budgets`, `budget_items`, `bills`, `bill_month_settlements`, `concursos`, `concurso_search_runs`, and `concurso_search_source_logs`
+- Queries the latest change across `investments`, `orders`, `comments`, `portfolio_comments`, `treasury_products`, `admin_users`, `budgets`, `budget_items`, `bills`, `bill_month_settlements`, `concursos`, `concurso_search_runs`, `concurso_search_source_logs`, `promotion_watches`, and `promotion_price_checks`
 - Compares per-table fingerprints against the last successful backup marker, so inserts, updates, and deletions identify the affected tables
 - If nothing changed, exits silently — no dump, no email
 - On change: runs `pg_dump | gzip`, uploads via `rclone`, and sends a success summary to Telegram

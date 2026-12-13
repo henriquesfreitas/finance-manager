@@ -22,7 +22,7 @@ type BudgetLanguage = 'en' | 'pt';
 
 const copy = {
   en: {
-    budgets: 'Budgets', investments: 'Investments', bills: 'Bills Control', concursos: 'Concursos', signOut: 'Sign out', language: 'Language',
+    budgets: 'Budgets', investments: 'Investments', bills: 'Bills Control', concursos: 'Concursos', promotions: 'Promotions', signOut: 'Sign out', language: 'Language',
     newBudget: 'New budget', budgetName: 'Budget name', createBudget: 'Create budget', creating: 'Creating...',
     yourBudgets: 'Your budgets', noBudgets: 'No budgets yet. Create one to get started.', open: 'Open', usersWithBudgets: 'Users with budgets', noUsersWithBudgets: 'No users have budgets yet.',
     addItem: 'Add an item', editItem: 'Edit item', value: 'Value (R$)', date: 'Date', description: 'Description (optional)',
@@ -33,7 +33,7 @@ const copy = {
     dateLabel: (date: string) => new Intl.DateTimeFormat('en-US', { dateStyle: 'medium' }).format(new Date(`${date}T12:00:00`)),
   },
   pt: {
-    budgets: 'Orçamentos', investments: 'Investimentos', bills: 'Controle de contas', concursos: 'Concursos', signOut: 'Sair', language: 'Idioma',
+    budgets: 'Orçamentos', investments: 'Investimentos', bills: 'Controle de contas', concursos: 'Concursos', promotions: 'Promoções', signOut: 'Sair', language: 'Idioma',
     newBudget: 'Novo orçamento', budgetName: 'Nome do orçamento', createBudget: 'Criar orçamento', creating: 'Criando...',
     yourBudgets: 'Seus orçamentos', noBudgets: 'Nenhum orçamento ainda. Crie um para começar.', open: 'Abrir', usersWithBudgets: 'Usuários com orçamentos', noUsersWithBudgets: 'Nenhum usuário tem orçamentos ainda.',
     addItem: 'Adicionar item', editItem: 'Editar item', value: 'Valor (R$)', date: 'Data', description: 'Descrição (opcional)',
@@ -287,6 +287,7 @@ export function BudgetsPage(): React.JSX.Element {
             {admin?.permissions.includes('BILLS_CONTROL') && <a href="/bills-control" className="text-white/90 hover:text-white hover:underline">{strings.bills}</a>}
             <span aria-current="page" className="underline underline-offset-4">{strings.budgets}</span>
             {admin?.permissions.includes('CONCURSOS') && <a href="/concursos" className="text-white/90 hover:text-white hover:underline">{strings.concursos}</a>}
+            {admin?.permissions.includes('PROMOTIONS') && <a href="/promotions" className="text-white/90 hover:text-white hover:underline">{strings.promotions}</a>}
           </nav>
           <div className="flex items-center gap-2">
             <ThemeToggle onHeader />

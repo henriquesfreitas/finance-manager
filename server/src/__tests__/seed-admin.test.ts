@@ -124,9 +124,10 @@ describe('seedAdmin — successful seeding', () => {
     expect(call.create).toHaveProperty('passwordHash');
     expect(call.create.permissions).not.toContain('BUDGET');
     expect(call.create.permissions).not.toContain('CONCURSOS');
+    expect(call.create.permissions).not.toContain('PROMOTIONS');
   });
 
-  it('grants BUDGET, ADMIN, and CONCURSOS only when the seeded username is admin_finance', async () => {
+  it('grants BUDGET, ADMIN, CONCURSOS, and PROMOTIONS only when the seeded username is admin_finance', async () => {
     process.env['ADMIN_USERNAME'] = 'admin_finance';
     const upsert = vi.fn().mockResolvedValue({ id: 'admin-1', username: 'admin_finance' });
     const seedAdmin = await importSeedAdmin();
@@ -138,6 +139,8 @@ describe('seedAdmin — successful seeding', () => {
     expect(call.update.permissions).toContain('BUDGET');
     expect(call.create.permissions).toContain('CONCURSOS');
     expect(call.update.permissions).toContain('CONCURSOS');
+    expect(call.create.permissions).toContain('PROMOTIONS');
+    expect(call.update.permissions).toContain('PROMOTIONS');
   });
 
   it('stores a bcrypt hash, not the plaintext password', async () => {

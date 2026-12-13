@@ -13,6 +13,7 @@ erDiagram
     ADMIN_USERS ||--o{ BUDGETS : owns
     BUDGETS ||--o{ BUDGET_ITEMS : contains
     CONCURSO_SEARCH_RUNS ||--o{ CONCURSO_SEARCH_SOURCE_LOGS : records
+    PROMOTION_WATCHES ||--o{ PROMOTION_PRICE_CHECKS : records
 
     TREASURY_PRODUCTS {
         uuid id PK
@@ -188,6 +189,39 @@ erDiagram
         varchar warningMessage "nullable"
         varchar errorMessage "nullable"
         datetime createdAt
+    }
+    PROMOTION_WATCHES {
+        uuid id PK
+        varchar name
+        varchar url
+        PromotionStore store
+        varchar externalId "nullable"
+        decimal targetPrice
+        decimal currentPrice "nullable"
+        decimal lowestPrice "nullable"
+        datetime lowestPriceAt "nullable"
+        datetime lastCheckedAt "nullable"
+        PromotionFetchStatus lastFetchStatus
+        varchar lastFetchProvider "nullable"
+        varchar lastFetchError "nullable"
+        decimal lastAlertedPrice "nullable"
+        datetime lastAlertedAt "nullable"
+        varchar notes "nullable"
+        PromotionStatus status
+        datetime boughtAt "nullable"
+        decimal boughtPrice "nullable"
+        datetime archivedAt "nullable"
+        datetime createdAt
+        datetime updatedAt
+    }
+    PROMOTION_PRICE_CHECKS {
+        uuid id PK
+        uuid watchId FK
+        decimal price "nullable"
+        PromotionFetchStatus status
+        varchar provider
+        varchar errorMessage "nullable"
+        datetime checkedAt
     }
 ```
 
@@ -425,6 +459,49 @@ The table has indexes on (`status`, `isDismissed`, `registrationEnd`) and (`firs
 
 The table has a composite index on (`runId`, `sourceKey`).
 
+### `promotion_watches` (`PromotionWatch`)
+
+| Column | PostgreSQL type | Constraints and behavior |
+|---|---|---|
+| `id` | UUID | Primary key; generated UUID |
+| `name` | VARCHAR(200) | Required; user-provided product title |
+| `url` | VARCHAR(2048) | Required; direct public HTTP/HTTPS product URL |
+| `store` | `PromotionStore` | Required; auto-detected (`AMAZON_BR`, `MAGALU`, or `OTHER`) |
+| `externalId` | VARCHAR(100) | Nullable; extracted Amazon ASIN or Magalu product code |
+| `targetPrice` | NUMERIC(18, 2) | Required; positive target price in BRL |
+| `currentPrice` | NUMERIC(18, 2) | Nullable; latest successfully fetched price |
+| `lowestPrice` | NUMERIC(18, 2) | Nullable; lowest price observed across checks |
+| `lowestPriceAt` | TIMESTAMP | Nullable; timestamp of `lowestPrice` |
+| `lastCheckedAt` | TIMESTAMP | Nullable; timestamp of most recent check attempt |
+| `lastFetchStatus` | `PromotionFetchStatus` | Required; defaults to `NEVER_CHECKED` |
+| `lastFetchProvider` | VARCHAR(50) | Nullable; e.g. `direct`, `serpapi`, `scraperapi` |
+| `lastFetchError` | VARCHAR(500) | Nullable; sanitized human-readable status/error note |
+| `lastAlertedPrice` | NUMERIC(18, 2) | Nullable; smart cooldown price from last delivered alert |
+| `lastAlertedAt` | TIMESTAMP | Nullable; timestamp of last delivered alert |
+| `notes` | VARCHAR(1000) | Nullable |
+| `status` | `PromotionStatus` | Required; defaults to `ACTIVE` |
+| `boughtAt` | TIMESTAMP | Nullable |
+| `boughtPrice` | NUMERIC(18, 2) | Nullable |
+| `archivedAt` | TIMESTAMP | Nullable |
+| `createdAt` | TIMESTAMP | Required; defaults to current time |
+| `updatedAt` | TIMESTAMP | Required; maintained by Prisma on update |
+
+The table has a composite index on (`status`, `createdAt`).
+
+### `promotion_price_checks` (`PromotionPriceCheck`)
+
+| Column | PostgreSQL type | Constraints and behavior |
+|---|---|---|
+| `id` | UUID | Primary key; generated UUID |
+| `watchId` | UUID | Required foreign key to `promotion_watches.id`; cascades on watch deletion |
+| `price` | NUMERIC(18, 2) | Nullable; fetched price when `status` is `OK` |
+| `status` | `PromotionFetchStatus` | Required |
+| `provider` | VARCHAR(50) | Required; source used (`direct`, `serpapi`, `scraperapi`) |
+| `errorMessage` | VARCHAR(500) | Nullable |
+| `checkedAt` | TIMESTAMP | Required; defaults to current time |
+
+The table has a composite index on (`watchId`, `checkedAt`).
+
 ## Enums
 
 | Enum | Values |
@@ -434,7 +511,7 @@ The table has a composite index on (`runId`, `sourceKey`).
 | `OrderType` | `BUY`, `SELL`, `BONUS`, `SPLIT` |
 | `BillPayer` | `HENRIQUE`, `AMANDA` |
 | `BillType` | `INTERNET`, `CLEANING`, `CONDOMINIO`, `ENERGY`, `CARD`, `OTHER`, `RECEIVED` |
-| `AppPermission` | `INVESTMENTS`, `BILLS_CONTROL`, `BUDGET`, `ADMIN`, `CONCURSOS` |
+| `AppPermission` | `INVESTMENTS`, `BILLS_CONTROL`, `BUDGET`, `ADMIN`, `CONCURSOS`, `PROMOTIONS` |
 | `ConcursoStatus` | `OPEN`, `UPCOMING`, `CLOSED` |
 | `ConcursoLocationScope` | `SANTA_CATARINA`, `REMOTE`, `NACIONAL` |
 | `ConcursoWorkMode` | `IN_PERSON`, `HYBRID`, `REMOTE`, `UNSPECIFIED` |
@@ -442,6 +519,9 @@ The table has a composite index on (`runId`, `sourceKey`).
 | `ConcursoRunStatus` | `RUNNING`, `SUCCESS`, `PARTIAL`, `FAILED` |
 | `ConcursoAiStatus` | `OK`, `PARTIAL`, `FAILED`, `SKIPPED` |
 | `ConcursoSourceStatus` | `OK`, `WARNING`, `ERROR` |
+| `PromotionStore` | `AMAZON_BR`, `MAGALU`, `OTHER` |
+| `PromotionStatus` | `ACTIVE`, `BOUGHT`, `ARCHIVED` |
+| `PromotionFetchStatus` | `NEVER_CHECKED`, `OK`, `OUT_OF_STOCK`, `BLOCKED`, `ERROR` |
 
 ## Updating this reference
 

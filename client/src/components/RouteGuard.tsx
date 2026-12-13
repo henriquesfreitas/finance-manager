@@ -117,6 +117,7 @@ export function RouteGuard({
   const canAccessBills = admin?.permissions.includes('BILLS_CONTROL') ?? false;
   const canAccessBudgets = admin?.permissions.includes('BUDGET') ?? false;
   const canAccessConcursos = admin?.permissions.includes('CONCURSOS') ?? false;
+  const canAccessPromotions = admin?.permissions.includes('PROMOTIONS') ?? false;
   const defaultPath = canAccessInvestments
     ? '/'
     : canAccessBills
@@ -125,7 +126,9 @@ export function RouteGuard({
         ? '/budgets'
         : canAccessConcursos
           ? '/concursos'
-          : '/login';
+          : canAccessPromotions
+            ? '/promotions'
+            : '/login';
 
   // Not authenticated and not already on login → redirect preserving path
   // so it can be restored after login (Req 4.1).
@@ -151,7 +154,9 @@ export function RouteGuard({
           ? canAccessBudgets
           : returnPath === '/concursos'
             ? canAccessConcursos
-            : canAccessInvestments)
+            : returnPath === '/promotions'
+              ? canAccessPromotions
+              : canAccessInvestments)
       ? safeReturnTo
       : defaultPath;
     locationService.replace(target);
@@ -173,11 +178,17 @@ export function RouteGuard({
     return <FullPageSpinner />;
   }
 
+  if (isAuthenticated && currentPath === '/promotions' && !canAccessPromotions) {
+    locationService.replace(defaultPath);
+    return <FullPageSpinner />;
+  }
+
   if (
     isAuthenticated &&
     currentPath !== '/bills-control' &&
     currentPath !== '/budgets' &&
     currentPath !== '/concursos' &&
+    currentPath !== '/promotions' &&
     !isOnLoginPage &&
     !canAccessInvestments
   ) {

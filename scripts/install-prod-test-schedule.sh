@@ -22,8 +22,8 @@ CURRENT_CRONTAB="$(crontab -l 2>/dev/null || true)"
 # Replace only this project's known jobs. This also migrates the older backup
 # and price-alert entries that were documented without managed markers.
 UPDATED_CRONTAB="$(printf '%s\n' "$CURRENT_CRONTAB" \
-  | grep -vE '(^|[[:space:]])# finance-manager-(backup|price-targets|concursos|prod-tests|ssl-renewal)([[:space:]]|$)' \
-  | grep -vE 'scripts/(backup-db|check-price-targets|check-concursos|test-prod|renew-ssl)\.sh' || true)"
+  | grep -vE '(^|[[:space:]])# finance-manager-(backup|price-targets|concursos|promotions|prod-tests|ssl-renewal)([[:space:]]|$)' \
+  | grep -vE 'scripts/(backup-db|check-price-targets|check-concursos|check-promotions|test-prod|renew-ssl)\.sh' || true)"
 
 # The previous installer left this timezone directive immediately before its
 # managed test entry. Remove that legacy directive only when migrating it.
@@ -44,6 +44,9 @@ fi
   # America/Sao_Paulo is UTC-3: 09:00 Mon-Fri becomes 12:00 UTC Mon-Fri.
   printf "0 12 * * 1-5 cd '%s' && /bin/bash '%s/check-concursos.sh' >> '%s/finance-concursos.log' 2>&1 # finance-manager-concursos\n" \
     "$PROJECT_DIR" "$SCRIPT_DIR" "$PROJECT_DIR"
+  # America/Sao_Paulo is UTC-3: 09:15 daily becomes 12:15 UTC daily (staggered after concursos).
+  printf "15 12 * * * cd '%s' && /bin/bash '%s/check-promotions.sh' >> '%s/finance-promotions.log' 2>&1 # finance-manager-promotions\n" \
+    "$PROJECT_DIR" "$SCRIPT_DIR" "$PROJECT_DIR"
   # Run through Bash because the tracked script is not executable (mode 100644).
   # America/Sao_Paulo 03:00 becomes 06:00 UTC.
   printf "0 6 * * * cd '%s' && /bin/bash '%s/test-prod.sh' scheduled >> '%s/prod-tests.log' 2>&1 # finance-manager-prod-tests\n" \
@@ -56,7 +59,7 @@ fi
   fi
 } | crontab -
 
-echo "Installed backup (every 6 hours in UTC), price-target alerts (14:00 Mon/Thu UTC / 11:00 America/Sao_Paulo), concursos search (12:00 Mon-Fri UTC / 09:00 America/Sao_Paulo), and production tests (06:00 UTC / 03:00 America/Sao_Paulo daily)."
+echo "Installed backup (every 6 hours in UTC), price-target alerts (14:00 Mon/Thu UTC / 11:00 America/Sao_Paulo), concursos search (12:00 Mon-Fri UTC / 09:00 America/Sao_Paulo), promotions alerts (12:15 UTC / 09:15 America/Sao_Paulo daily), and production tests (06:00 UTC / 03:00 America/Sao_Paulo daily)."
 if compgen -G "$PROJECT_DIR/certbot/conf/renewal/*.conf" >/dev/null; then
   echo "Installed daily Let's Encrypt renewal check at 07:00 UTC / 04:00 America/Sao_Paulo."
 fi

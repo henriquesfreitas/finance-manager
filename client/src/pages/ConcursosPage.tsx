@@ -182,6 +182,11 @@ export function ConcursosPage(): React.JSX.Element {
               <span aria-current="page" className="underline underline-offset-4">
                 {copy.concursos}
               </span>
+              {admin?.permissions.includes('PROMOTIONS') && (
+                <a href="/promotions" className="text-white/90 hover:text-white hover:underline">
+                  {copy.promotions}
+                </a>
+              )}
             </nav>
 
             <div className="flex items-center gap-2">

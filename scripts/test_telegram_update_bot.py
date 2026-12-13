@@ -71,6 +71,19 @@ print("• [ABERTO] Prefeitura de Tubarão - SC — Analista de TI")
 """
 
 
+FAKE_PROMOS_PROCESS = """
+import sys
+
+mode = sys.argv[1]
+if mode == "fail":
+    print("synthetic promos failure", file=sys.stderr)
+    raise SystemExit(6)
+print("Finance Manager — promotions status (13/12/2026 09:15 Brasília time)")
+print("Target reached (1/1):")
+print("• Kindle Paperwhite [Amazon BR]")
+"""
+
+
 class FakeTelegramApi:
     def __init__(self) -> None:
         self.messages: list[str] = []
@@ -125,6 +138,7 @@ class TelegramUpdateBotTests(unittest.TestCase):
         failure: str = "none",
         price_mode: str = "ok",
         concursos_mode: str = "ok",
+        promos_mode: str = "ok",
     ) -> TelegramUpdateBot:
         return TelegramUpdateBot(
             self.config,
@@ -149,6 +163,13 @@ class TelegramUpdateBotTests(unittest.TestCase):
                 "-c",
                 FAKE_CONCURSOS_PROCESS,
                 concursos_mode,
+            ],
+            promos_command_prefix=[
+                sys.executable,
+                "-u",
+                "-c",
+                FAKE_PROMOS_PROCESS,
+                promos_mode,
             ],
         )
 
@@ -258,7 +279,7 @@ class TelegramUpdateBotTests(unittest.TestCase):
         self.bot.handle_message(self.message("/show balance"))
         self.assertEqual(
             self.message_snapshot(),
-            ["Usage: /show <price|concursos>", "Usage: /show <price|concursos>"],
+            ["Usage: /show <price|concursos|promos>", "Usage: /show <price|concursos|promos>"],
         )
 
     def test_show_concursos_returns_report(self) -> None:
@@ -275,6 +296,21 @@ class TelegramUpdateBotTests(unittest.TestCase):
         failure = next(message for message in self.message_snapshot() if "Concursos report failed" in message)
         self.assertIn("exit code 5", failure)
         self.assertIn("synthetic concursos failure", failure)
+
+    def test_show_promos_returns_report(self) -> None:
+        self.bot.handle_message(self.message("/show promos"))
+        self.wait_for_idle()
+        messages = self.message_snapshot()
+        self.assertTrue(any("Loading promotion price alerts" in message for message in messages))
+        self.assertTrue(any("Kindle Paperwhite" in message for message in messages))
+
+    def test_show_promos_failure_includes_output_tail(self) -> None:
+        self.bot = self.make_bot(promos_mode="fail")
+        self.bot.handle_message(self.message("/show promos"))
+        self.wait_for_idle()
+        failure = next(message for message in self.message_snapshot() if "Promotions report failed" in message)
+        self.assertIn("exit code 6", failure)
+        self.assertIn("synthetic promos failure", failure)
 
     def test_show_price_is_refused_while_an_update_runs(self) -> None:
         self.bot.handle_message(self.message("/update frontend"))

@@ -104,6 +104,16 @@ Base URL: `http://localhost:3000`
 | `PATCH` | `/api/concursos/:id` | Update favorite, dismissed, notes, or status |
 | `GET` | `/api/concursos/runs` | List recent concurso search runs and per-site logs |
 | `POST` | `/api/concursos/runs` | Trigger a manual concurso search (`202 Accepted`) |
+| `GET` | `/api/promotions` | List tracked promotion watches (`PROMOTIONS` permission) |
+| `POST` | `/api/promotions` | Create a promotion watch and optionally run an initial check |
+| `PUT` | `/api/promotions/:id` | Update a promotion watch |
+| `POST` | `/api/promotions/:id/check` | Run an on-demand price check for one active watch |
+| `POST` | `/api/promotions/check-all` | Run on-demand price checks for all active watches |
+| `GET` | `/api/promotions/:id/history` | List price check history for a watch |
+| `POST` | `/api/promotions/:id/bought` | Mark a watch as bought (stops daily checks) |
+| `POST` | `/api/promotions/:id/archive` | Archive a watch (stops daily checks) |
+| `POST` | `/api/promotions/:id/restore` | Restore a bought or archived watch to active |
+| `DELETE` | `/api/promotions/:id` | Permanently delete a watch and its check history |
 
 ### Request body for POST/PUT
 
@@ -142,7 +152,7 @@ See [`DATABASE_SCHEMA.md`](DATABASE_SCHEMA.md) for the PostgreSQL tables, column
 
 ### Backup Change-Detection Inventory
 
-`scripts/backup-db.sh` dumps the full PostgreSQL database to Cloudflare R2 whenever any row is inserted, updated, or deleted in: `investments`, `orders`, `comments`, `portfolio_comments`, `treasury_products`, `admin_users`, `budgets`, `budget_items`, `bills`, `bill_month_settlements`, `concursos`, `concurso_search_runs`, and `concurso_search_source_logs`.
+`scripts/backup-db.sh` dumps the full PostgreSQL database to Cloudflare R2 whenever any row is inserted, updated, or deleted in: `investments`, `orders`, `comments`, `portfolio_comments`, `treasury_products`, `admin_users`, `budgets`, `budget_items`, `bills`, `bill_month_settlements`, `concursos`, `concurso_search_runs`, `concurso_search_source_logs`, `promotion_watches`, and `promotion_price_checks`.
 
 ## Troubleshooting
 
