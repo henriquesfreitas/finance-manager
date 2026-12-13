@@ -59,6 +59,7 @@ For the database tables, columns, relationships, indexes, and enums, see [`DATAB
 ## News feed
 
 - The public news feed proxies and filters the InfoMoney RSS feed. It is served at `/news/feed` (outside `/api`) so feed readers subscribe to a clean public URL; the JSON for the `/news` page stays at `/api/news`.
+- Because InfoMoney's default `/feed/` only exposes 10 items per page — which rolls over faster than low-subscriber feed readers (such as Feedly) poll `/news/feed` — the server fetches multiple paginated upstream pages (`NEWS_FEED_PAGES`, default 10, up to 100 stories), deduplicates overlapping items across page boundaries, and keeps page 1 plus any remaining successful pages if a secondary page fails.
 - The feed's channel head is rebranded to this server (title `Finance Manager News`, this server's link and description, no upstream favicon/generator) and its `atom:link rel="self"` points at this server's feed URL. Feed readers use the self link as the feed's canonical identity, so leaving the upstream URL there makes them dedupe the proxy back to the original feed. Item titles, links, and dates keep the original article data.
 - Stories with any excluded category (see `EXCLUDED_CATEGORIES` in `news-feed-service.ts`) are removed from the served RSS and reported as excluded by the JSON endpoint.
 

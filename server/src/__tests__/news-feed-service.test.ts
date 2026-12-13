@@ -6,6 +6,9 @@ import {
   filterFeedXml,
   getClassifiedNewsFeed,
   getFilteredNewsFeed,
+  mergeFeedPages,
+  NEWS_FEED_PAGES,
+  NEWS_FEED_URL,
   normalizeCategory,
   rebrandFeedChannel,
   rewriteChannelSelfLink,
@@ -19,13 +22,17 @@ const IDENTITY = {
 function item(
   title: string,
   categories: string[],
-  options: { link?: string; description?: string } = {},
+  options: { link?: string; guid?: string; description?: string; contentEncoded?: string } = {},
 ): string {
   const link = options.link ?? `https://example.com/${encodeURIComponent(title)}`;
+  const guid = options.guid ?? link;
   const categoryXml = categories
     .map((category) => `<category><![CDATA[${category}]]></category>`)
     .join('');
-  return `<item><title>${title}</title><link>${link}</link><pubDate>Thu, 12 Nov 2026 00:37:24 +0000</pubDate>${categoryXml}<guid isPermaLink="false">${link}</guid><description><![CDATA[<p>${options.description ?? 'Summary text'}</p>]]></description></item>`;
+  const contentXml = options.contentEncoded
+    ? `<content:encoded><![CDATA[${options.contentEncoded}]]></content:encoded>`
+    : '';
+  return `<item><title>${title}</title><link>${link}</link><pubDate>Thu, 12 Nov 2026 00:37:24 +0000</pubDate>${categoryXml}<guid isPermaLink="false">${guid}</guid><description><![CDATA[<p>${options.description ?? 'Summary text'}</p>]]></description>${contentXml}</item>`;
 }
 
 function rss(...items: string[]): string {
@@ -149,6 +156,45 @@ describe('filterFeedXml', () => {
 
     expect(filterFeedXml(xml)).toContain('Consumption habits');
   });
+
+  it('ignores category tags inside content:encoded bodies', () => {
+    const xml = rss(
+      item('Market analysis', ['Mercados'], {
+        contentEncoded: '<p>Reference <category>Loterias</category> text</p>',
+      }),
+    );
+
+    expect(filterFeedXml(xml)).toContain('Market analysis');
+  });
+});
+
+describe('mergeFeedPages', () => {
+  it('merges items from later pages into the first page and deduplicates overlaps', () => {
+    const page1 = rss(
+      item('Newest', ['Mercados'], { guid: 'post-3' }),
+      item('Boundary', ['Mercados'], { guid: 'post-2' }),
+    );
+    const page2 = rss(
+      item('Boundary', ['Mercados'], { guid: 'post-2' }),
+      item('Older story worth US$ 100 & $&', ['Economia'], { guid: 'post-1' }),
+    );
+
+    const merged = mergeFeedPages([page1, page2]);
+    const classified = classifyNewsFeed(merged);
+
+    expect(classified.included.map((entry) => entry.title)).toEqual([
+      'Newest',
+      'Boundary',
+      'Older story worth US$ 100 & $&',
+    ]);
+    expect(merged).toContain('Older story worth US$ 100 & $&');
+  });
+
+  it('returns the single page untouched when only one page is provided', () => {
+    const page1 = rss(item('Only one', ['Mercados']));
+
+    expect(mergeFeedPages([page1])).toBe(page1);
+  });
 });
 
 describe('classifyNewsFeed', () => {
@@ -178,24 +224,74 @@ describe('classifyNewsFeed', () => {
 });
 
 describe('getClassifiedNewsFeed', () => {
-  it('returns the classification and the filtered XML without caching', async () => {
-    const xml = rss(item('Removed', ['Loterias']), item('Kept', ['Mercados']));
+  it('fetches paginated pages, merges and deduplicates stories, and does not cache', async () => {
+    const page1 = rss(
+      item('Removed', ['Loterias'], { guid: 'post-3' }),
+      item('Kept page 1', ['Mercados'], { guid: 'post-2' }),
+    );
+    const page2 = rss(
+      item('Kept page 1', ['Mercados'], { guid: 'post-2' }),
+      item('Kept page 2', ['Economia'], { guid: 'post-1' }),
+    );
+    const fetchMock = vi.fn().mockImplementation((input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const body = url.includes('paged=2') ? page2 : page1;
+      return Promise.resolve(new Response(body, { status: 200 }));
+    });
+
+    const first = await getClassifiedNewsFeed({ fetchImpl: fetchMock, pages: 2 }, IDENTITY);
+
+    expect(fetchMock).toHaveBeenNthCalledWith(1, NEWS_FEED_URL, expect.any(Object));
+    expect(fetchMock).toHaveBeenNthCalledWith(2, `${NEWS_FEED_URL}?paged=2`, expect.any(Object));
+    expect(first.included.map((entry) => entry.title)).toEqual(['Kept page 1', 'Kept page 2']);
+    expect(first.excluded.map((entry) => entry.title)).toEqual(['Removed']);
+    expect(first.xml).toContain('Kept page 1');
+    expect(first.xml).toContain('Kept page 2');
+    expect(first.xml).not.toContain('Removed');
+
+    await getClassifiedNewsFeed({ fetchImpl: fetchMock, pages: 2 }, IDENTITY);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it('fetches NEWS_FEED_PAGES pages by default', async () => {
+    const xml = rss(item('Kept', ['Mercados']));
     const fetchMock = vi
       .fn()
       .mockImplementation(() => Promise.resolve(new Response(xml, { status: 200 })));
 
-    const first = await getClassifiedNewsFeed({ fetchImpl: fetchMock }, IDENTITY);
+    await getFilteredNewsFeed({ fetchImpl: fetchMock }, IDENTITY);
 
-    expect(first.included.map((entry) => entry.title)).toEqual(['Kept']);
-    expect(first.excluded.map((entry) => entry.title)).toEqual(['Removed']);
-    expect(first.xml).toContain('Kept');
-    expect(first.xml).not.toContain('Removed');
-
-    await getClassifiedNewsFeed({ fetchImpl: fetchMock }, IDENTITY);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(NEWS_FEED_PAGES);
+    expect(fetchMock).toHaveBeenNthCalledWith(1, NEWS_FEED_URL, expect.any(Object));
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      NEWS_FEED_PAGES,
+      `${NEWS_FEED_URL}?paged=${String(NEWS_FEED_PAGES)}`,
+      expect.any(Object),
+    );
   });
 
-  it('rejects when the upstream feed responds with an error', async () => {
+  it('keeps page 1 and other successful pages when a secondary page fails', async () => {
+    const warnLog = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const page1 = rss(item('From page 1', ['Mercados'], { guid: 'p1' }));
+    const page3 = rss(item('From page 3', ['Economia'], { guid: 'p3' }));
+    const fetchMock = vi.fn().mockImplementation((input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('paged=2')) {
+        return Promise.resolve(new Response('unavailable', { status: 503 }));
+      }
+      if (url.includes('paged=3')) {
+        return Promise.resolve(new Response(page3, { status: 200 }));
+      }
+      return Promise.resolve(new Response(page1, { status: 200 }));
+    });
+
+    const result = await getClassifiedNewsFeed({ fetchImpl: fetchMock, pages: 3 }, IDENTITY);
+
+    expect(result.included.map((entry) => entry.title)).toEqual(['From page 1', 'From page 3']);
+    expect(warnLog).toHaveBeenCalledOnce();
+  });
+
+  it('rejects when page 1 of the upstream feed responds with an error', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn().mockImplementation(() => Promise.resolve(new Response('nope', { status: 503 }))),
@@ -205,7 +301,7 @@ describe('getClassifiedNewsFeed', () => {
     await expect(getClassifiedNewsFeed({}, IDENTITY)).rejects.toThrow('status 503');
   });
 
-  it('rejects when the upstream payload is not an RSS document', async () => {
+  it('rejects when page 1 of the upstream payload is not an RSS document', async () => {
     vi.stubGlobal(
       'fetch',
       vi

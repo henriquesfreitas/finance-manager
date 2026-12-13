@@ -11,6 +11,16 @@ function buildApp(): Application {
 
 const FEED = `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>InfoMoney</title><link>https://www.infomoney.com.br/</link><description>Notícias do InfoMoney.</description><atom:link href="https://www.infomoney.com.br/feed/" rel="self" type="application/rss+xml" /><lastBuildDate>Thu, 12 Nov 2026 01:00:52 +0000</lastBuildDate><generator>https://wordpress.org/?v=6.9.11</generator><image><url>https://www.infomoney.com.br/favicon.png</url><title>InfoMoney</title></image><site xmlns="com-wordpress:feed-additions:1">161989173</site><item><title>Removed</title><link>https://example.com/removed</link><category><![CDATA[Loterias]]></category></item><item><title>Kept</title><link>https://example.com/kept</link><category><![CDATA[Mercados]]></category></item></channel></rss>`;
 
+const FEED_PAGE_2 = `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>InfoMoney</title><item><title>Older Kept</title><link>https://example.com/older-kept</link><category><![CDATA[Economia]]></category></item></channel></rss>`;
+
+function mockPaginatedFeed(page1 = FEED, page2 = FEED_PAGE_2): ReturnType<typeof vi.fn> {
+  return vi.fn().mockImplementation((input: string | URL | Request) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    const body = url.includes('paged=2') ? page2 : page1;
+    return Promise.resolve(new Response(body, { status: 200 }));
+  });
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -18,7 +28,7 @@ afterEach(() => {
 
 describe('GET /news/feed', () => {
   it('returns the filtered, rebranded feed as RSS without requiring authentication', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(FEED, { status: 200 })));
+    vi.stubGlobal('fetch', mockPaginatedFeed());
     const app = buildApp();
 
     const response = await request(app)
@@ -29,11 +39,12 @@ describe('GET /news/feed', () => {
     expect(response.headers['content-type']).toContain('application/rss+xml');
     expect(response.headers['cache-control']).toBe('no-store');
     expect(response.text).toContain('Kept');
+    expect(response.text).toContain('Older Kept');
     expect(response.text).not.toContain('Removed');
   });
 
   it('rebrands the channel head so it no longer identifies as the upstream feed', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(FEED, { status: 200 })));
+    vi.stubGlobal('fetch', mockPaginatedFeed());
     const app = buildApp();
 
     const response = await request(app)
@@ -54,7 +65,7 @@ describe('GET /news/feed', () => {
 
 describe('GET /api/news', () => {
   it('returns included and excluded stories plus the active filter', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(FEED, { status: 200 })));
+    vi.stubGlobal('fetch', mockPaginatedFeed());
     const app = buildApp();
 
     const response = await request(app).get('/api/news');
@@ -64,17 +75,24 @@ describe('GET /api/news', () => {
     expect(response.body).toMatchObject({
       title: 'Finance Manager News',
       filter: ['Esportes', 'Loterias', 'Consumo', 'Comsumo', 'Day Trade'],
-      included: [{ title: 'Kept', categories: ['Mercados'] }],
+      included: [
+        { title: 'Kept', categories: ['Mercados'] },
+        { title: 'Older Kept', categories: ['Economia'] },
+      ],
       excluded: [{ title: 'Removed', matchedCategories: ['Loterias'] }],
     });
     expect(response.body.xml).toContain('Kept');
+    expect(response.body.xml).toContain('Older Kept');
     expect(response.body.xml).not.toContain('Removed');
     expect(response.body.xml).toContain('<title>Finance Manager News</title>');
     expect(response.body.xml).not.toContain('infomoney');
   });
 
   it('returns 502 when the upstream feed cannot be loaded', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('nope', { status: 503 })));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(() => Promise.resolve(new Response('nope', { status: 503 }))),
+    );
     const errorLog = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const app = buildApp();
 

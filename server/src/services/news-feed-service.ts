@@ -10,6 +10,18 @@
 export const NEWS_FEED_URL = 'https://www.infomoney.com.br/feed/';
 
 /**
+ * Number of paginated InfoMoney RSS pages fetched per request (10 items/page).
+ *
+ * InfoMoney's default `/feed/` only exposes the latest 10 stories, which rolls
+ * over in 15–40 minutes on busy market days. Low-subscriber feeds in readers
+ * like Feedly are polled much less frequently (often every 1–3+ hours), so
+ * fetching only page 1 silently drops any story that ages out between polls.
+ * Fetching 10 pages (~100 stories) covers ~15–18 hours on peak weekdays and
+ * >24 hours on weekends while keeping the XML compact enough for feed readers.
+ */
+export const NEWS_FEED_PAGES = 10;
+
+/**
  * Category names excluded from the filtered feed, compared case-insensitively.
  * "Comsumo" is kept alongside "Consumo" because the request mentioned the
  * former spelling, which is likely a typo for the feed's real category.
@@ -32,6 +44,8 @@ const WORDPRESS_SITE_PATTERN = /<site\b[^>]*>[\s\S]*?<\/site>/i;
 const ITEM_START_PATTERN = /<item\b/i;
 const CATEGORY_PATTERN = /<category\b[^>]*>([\s\S]*?)<\/category>/gi;
 const DESCRIPTION_BLOCK_PATTERN = /<description\b[^>]*>[\s\S]*?<\/description>/i;
+const CONTENT_ENCODED_BLOCK_PATTERN = /<content:encoded\b[^>]*>[\s\S]*?<\/content:encoded>/i;
+const CLOSING_CHANNEL_PATTERN = /<\/channel>/i;
 const CDATA_PATTERN = /^<!\[CDATA\[([\s\S]*?)\]\]>$/;
 
 const NAMED_ENTITIES: Record<string, string> = {
@@ -175,9 +189,16 @@ export function rebrandFeedChannel(xml: string, identity: FeedChannelIdentity): 
   return rewriteChannelSelfLink(headWithoutBranding + rest, identity.selfUrl);
 }
 
+/** Strips full HTML body tags so metadata regexes only inspect item headers. */
+function stripBodyBlocks(itemXml: string): string {
+  return itemXml
+    .replace(DESCRIPTION_BLOCK_PATTERN, '')
+    .replace(CONTENT_ENCODED_BLOCK_PATTERN, '');
+}
+
 /** Feed categories with their original display text (metadata only). */
 function itemCategories(itemXml: string): string[] {
-  const metadataXml = itemXml.replace(DESCRIPTION_BLOCK_PATTERN, '');
+  const metadataXml = stripBodyBlocks(itemXml);
   return Array.from(metadataXml.matchAll(CATEGORY_PATTERN))
     .map((match) =>
       decodeXmlEntities(unwrapCdata(match[1] ?? ''))
@@ -185,6 +206,12 @@ function itemCategories(itemXml: string): string[] {
         .trim(),
     )
     .filter(Boolean);
+}
+
+/** Stable identifier used to deduplicate items that shift across page boundaries. */
+function itemDedupKey(itemXml: string): string {
+  const metadataXml = stripBodyBlocks(itemXml);
+  return tagText(metadataXml, 'guid') ?? safeHttpLink(tagText(metadataXml, 'link')) ?? itemXml;
 }
 
 function matchedCategories(itemXml: string, excluded: ReadonlySet<string>): string[] {
@@ -200,7 +227,7 @@ function htmlToText(html: string): string {
 }
 
 function toFeedItem(itemXml: string): NewsFeedItem | null {
-  const metadataXml = itemXml.replace(DESCRIPTION_BLOCK_PATTERN, '');
+  const metadataXml = stripBodyBlocks(itemXml);
   const title = tagText(metadataXml, 'title');
   const link = safeHttpLink(tagText(metadataXml, 'link'));
   if (!title || !link) return null;
@@ -263,13 +290,53 @@ export function classifyNewsFeed(
   };
 }
 
+/**
+ * Merges paginated RSS documents into a single RSS document using the first
+ * page as the channel envelope and appending deduplicated `<item>` blocks from
+ * subsequent pages in order.
+ */
+export function mergeFeedPages(pages: readonly string[]): string {
+  const firstPage = pages[0];
+  if (!firstPage) return '';
+  if (pages.length === 1) return firstPage;
+
+  const seen = new Set<string>();
+  for (const match of firstPage.matchAll(ITEM_PATTERN)) {
+    seen.add(itemDedupKey(match[0]));
+  }
+
+  const extraItems: string[] = [];
+  for (const pageXml of pages.slice(1)) {
+    for (const match of pageXml.matchAll(ITEM_PATTERN)) {
+      const itemXml = match[0];
+      const key = itemDedupKey(itemXml);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      extraItems.push(itemXml);
+    }
+  }
+
+  if (extraItems.length === 0) return firstPage;
+
+  const closingChannelIndex = firstPage.search(CLOSING_CHANNEL_PATTERN);
+  if (closingChannelIndex < 0) return firstPage;
+
+  return `${firstPage.slice(0, closingChannelIndex)}\n${extraItems.join('\n')}\n${firstPage.slice(closingChannelIndex)}`;
+}
+
 export interface GetNewsFeedOptions {
   /** Injectable fetch implementation for tests. Defaults to the global fetch. */
   fetchImpl?: typeof fetch;
+  /** Number of paginated upstream feed pages to fetch. Defaults to NEWS_FEED_PAGES. */
+  pages?: number;
 }
 
-async function fetchOriginalNewsFeed(fetchImpl: typeof fetch = fetch): Promise<string> {
-  const response = await fetchImpl(NEWS_FEED_URL, {
+function feedPageUrl(page: number): string {
+  return page <= 1 ? NEWS_FEED_URL : `${NEWS_FEED_URL}?paged=${String(page)}`;
+}
+
+async function fetchFeedPage(url: string, fetchImpl: typeof fetch): Promise<string> {
+  const response = await fetchImpl(url, {
     headers: {
       Accept: 'application/rss+xml, application/xml;q=0.9, text/xml;q=0.8',
     },
@@ -288,12 +355,50 @@ async function fetchOriginalNewsFeed(fetchImpl: typeof fetch = fetch): Promise<s
   return xml;
 }
 
+async function fetchOriginalNewsFeed(options: GetNewsFeedOptions = {}): Promise<string> {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const pageCount = Math.max(1, Math.floor(options.pages ?? NEWS_FEED_PAGES));
+
+  if (pageCount === 1) {
+    return fetchFeedPage(feedPageUrl(1), fetchImpl);
+  }
+
+  const pageNumbers = Array.from({ length: pageCount }, (_, index) => index + 1);
+  const results = await Promise.allSettled(
+    pageNumbers.map((page) => fetchFeedPage(feedPageUrl(page), fetchImpl)),
+  );
+
+  const firstResult = results[0];
+  if (!firstResult || firstResult.status === 'rejected') {
+    throw firstResult?.reason ?? new Error('News feed request failed');
+  }
+
+  const fulfilledPages: string[] = [firstResult.value];
+  for (let index = 1; index < results.length; index += 1) {
+    const result = results[index];
+    if (result?.status === 'fulfilled') {
+      fulfilledPages.push(result.value);
+    } else if (result?.status === 'rejected') {
+      console.warn(
+        JSON.stringify({
+          level: 'warn',
+          message: 'Failed to load paginated news feed page',
+          page: index + 1,
+          error: result.reason instanceof Error ? result.reason.message : String(result.reason),
+        }),
+      );
+    }
+  }
+
+  return mergeFeedPages(fulfilledPages);
+}
+
 /** Returns the filtered, rebranded RSS document without caching. */
 export async function getFilteredNewsFeed(
   options: GetNewsFeedOptions = {},
   identity: FeedChannelIdentity,
 ): Promise<string> {
-  const xml = await fetchOriginalNewsFeed(options.fetchImpl);
+  const xml = await fetchOriginalNewsFeed(options);
   return rebrandFeedChannel(filterFeedXml(xml), identity);
 }
 
@@ -302,7 +407,7 @@ export async function getClassifiedNewsFeed(
   options: GetNewsFeedOptions = {},
   identity: FeedChannelIdentity,
 ): Promise<NewsFeedResponse> {
-  const rebranded = rebrandFeedChannel(await fetchOriginalNewsFeed(options.fetchImpl), identity);
+  const rebranded = rebrandFeedChannel(await fetchOriginalNewsFeed(options), identity);
   return {
     ...classifyNewsFeed(rebranded),
     xml: filterFeedXml(rebranded),
