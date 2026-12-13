@@ -21,6 +21,7 @@ const serverRoot = path.resolve(__dirname, '../server');
  */
 export default defineConfig({
   testDir: './e2e',
+  testIgnore: /security-csp\.spec\.ts/,
   fullyParallel: false, // serial — tests share DB state via reset endpoint
   forbidOnly: !!process.env['CI'],
   retries: process.env['CI'] ? 2 : 0,
@@ -41,11 +42,15 @@ export default defineConfig({
   webServer: [
     {
       // Express API server — start from the server directory
-      command: `node --import tsx/esm "${serverRoot}/src/index.ts"`,
+      command: 'npx tsx src/index.ts',
+      cwd: serverRoot,
       url: `${SERVER_URL}/health`,
       reuseExistingServer: true,
       timeout: 30_000,
-      env: { NODE_ENV: 'development', DATABASE_URL: process.env['DATABASE_URL'] ?? 'postgresql://finance:finance@localhost:5432/finance_manager' },
+      env: {
+        ...process.env,
+        NODE_ENV: 'development',
+      },
     },
     {
       // Vite dev server

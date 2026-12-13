@@ -9,6 +9,8 @@ const fakePrisma = {
     findMany: vi.fn(),
     findFirst: vi.fn(),
     create: vi.fn(),
+    update: vi.fn(),
+    deleteMany: vi.fn(),
   },
   budgetItem: {
     create: vi.fn(),
@@ -145,5 +147,75 @@ describe('budget routes', () => {
     expect(remove.status).toBe(404);
     expect(fakePrisma.budgetItem.update).not.toHaveBeenCalled();
     expect(fakePrisma.budgetItem.delete).not.toHaveBeenCalled();
+  });
+
+  it('renames a budget for its owner or an ADMIN and rejects blank names or non-owners', async () => {
+    fakePrisma.budget.findFirst.mockResolvedValueOnce({ id: 'budget-1' });
+    fakePrisma.budget.update.mockResolvedValueOnce({ id: 'budget-1', name: 'Renamed' });
+    const app = buildApp();
+
+    const renamed = await request(app)
+      .put('/api/budgets/budget-1')
+      .set('x-admin-id', 'owner-2')
+      .send({ name: '  Renamed  ' });
+    expect(renamed.status).toBe(200);
+    expect(fakePrisma.budget.findFirst).toHaveBeenCalledWith({
+      where: { id: 'budget-1', ownerId: 'owner-2' },
+      select: { id: true },
+    });
+    expect(fakePrisma.budget.update).toHaveBeenCalledWith({
+      where: { id: 'budget-1' },
+      data: { name: 'Renamed' },
+    });
+
+    const invalid = await request(app).put('/api/budgets/budget-1').send({ name: '   ' });
+    expect(invalid.status).toBe(400);
+
+    fakePrisma.budget.findFirst.mockResolvedValueOnce(null);
+    const notFound = await request(app)
+      .put('/api/budgets/private-budget')
+      .set('x-admin-id', 'owner-2')
+      .send({ name: 'Nope' });
+    expect(notFound.status).toBe(404);
+  });
+
+  it('deletes an empty budget and blocks deletion with 409 when items exist or arrive concurrently', async () => {
+    const app = buildApp();
+
+    // Non-empty budget is rejected with 409 without calling deleteMany
+    fakePrisma.budget.findFirst.mockResolvedValueOnce({ id: 'budget-1', _count: { items: 2 } });
+    const nonEmpty = await request(app).delete('/api/budgets/budget-1').set('x-admin-id', 'owner-2');
+    expect(nonEmpty.status).toBe(409);
+    expect(fakePrisma.budget.deleteMany).not.toHaveBeenCalled();
+
+    // Race condition: empty on read, but an item was added before deleteMany ran
+    fakePrisma.budget.findFirst.mockResolvedValueOnce({ id: 'budget-1', _count: { items: 0 } });
+    fakePrisma.budget.deleteMany.mockResolvedValueOnce({ count: 0 });
+    const raced = await request(app).delete('/api/budgets/budget-1').set('x-admin-id', 'owner-2');
+    expect(raced.status).toBe(409);
+
+    // Empty budget owned by caller succeeds with 204
+    fakePrisma.budget.findFirst.mockResolvedValueOnce({ id: 'budget-1', _count: { items: 0 } });
+    fakePrisma.budget.deleteMany.mockResolvedValueOnce({ count: 1 });
+    const deleted = await request(app).delete('/api/budgets/budget-1').set('x-admin-id', 'owner-2');
+    expect(deleted.status).toBe(204);
+    expect(fakePrisma.budget.deleteMany).toHaveBeenCalledWith({
+      where: { id: 'budget-1', ownerId: 'owner-2', items: { none: {} } },
+    });
+
+    // Non-owner gets 404; ADMIN can delete another owner's empty budget
+    fakePrisma.budget.findFirst.mockResolvedValueOnce(null);
+    const forbidden = await request(app).delete('/api/budgets/other-budget').set('x-admin-id', 'owner-2');
+    expect(forbidden.status).toBe(404);
+
+    fakePrisma.budget.findFirst.mockResolvedValueOnce({ id: 'other-budget', _count: { items: 0 } });
+    fakePrisma.budget.deleteMany.mockResolvedValueOnce({ count: 1 });
+    const adminDeleted = await request(app)
+      .delete('/api/budgets/other-budget')
+      .set('x-permissions', 'BUDGET,ADMIN');
+    expect(adminDeleted.status).toBe(204);
+    expect(fakePrisma.budget.deleteMany).toHaveBeenLastCalledWith({
+      where: { id: 'other-budget', items: { none: {} } },
+    });
   });
 });

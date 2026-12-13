@@ -67,6 +67,7 @@ export function createApp(): Application {
       // Comments and orders must be deleted before investments (ON DELETE RESTRICT)
       await prisma.budgetItem.deleteMany({});
       await prisma.budget.deleteMany({});
+      await prisma.billMonthSettlement.deleteMany({});
       await prisma.bill.deleteMany({});
       await prisma.portfolioComment.deleteMany({});
       await prisma.comment.deleteMany({});

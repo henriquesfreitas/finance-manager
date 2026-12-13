@@ -16,8 +16,14 @@ class FakeInvestmentService {
   listActiveInvestmentQuotes = vi.fn<[], Promise<Record<string, { currentPrice: number; dailyChangePercent: number } | null>>>();
   listArchivedInvestments = vi.fn<[], Promise<ArchivedInvestment[]>>();
   createInvestment = vi.fn<[object], Promise<InvestmentRecord>>();
+  createTreasuryInvestment = vi.fn<[object], Promise<InvestmentRecord>>();
+  createFixedIncomeInvestment = vi.fn<[object], Promise<InvestmentRecord>>();
   archiveInvestment = vi.fn<[string], Promise<InvestmentRecord>>();
+  updateTargetPrices = vi.fn<[string, object], Promise<InvestmentRecord>>();
+  updateCurrentValue = vi.fn<[string, object], Promise<InvestmentRecord>>();
+  updateSector = vi.fn<[string, string], Promise<InvestmentRecord>>();
   updateRecommendation = vi.fn<[string, { recommendation: number | null }], Promise<InvestmentRecord>>();
+  getPriceHistory = vi.fn<[string, string], Promise<unknown>>();
 }
 
 // Mock the service module so the router uses our fake
@@ -358,5 +364,157 @@ describe('PUT /api/investments/:id', () => {
     // No service method should be called — the route is a stub
     expect(fakeService.createInvestment).not.toHaveBeenCalled();
     expect(fakeService.archiveInvestment).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /api/investments for TREASURY and FIXED_INCOME', () => {
+  beforeEach(() => {
+    fakeService = new FakeInvestmentService();
+    vi.clearAllMocks();
+  });
+
+  it('dispatches TREASURY creation and maps 404 / 409 errors', async () => {
+    const productId = '11111111-1111-4111-8111-111111111111';
+    fakeService.createTreasuryInvestment.mockResolvedValueOnce({
+      ...RECORD,
+      type: 'TREASURY',
+      ticker: 'TESOURO-SELIC-2029',
+      sector: 'Renda Fixa — Tesouro',
+    });
+    const app = buildApp();
+
+    const created = await request(app)
+      .post('/api/investments')
+      .send({ type: 'TREASURY', treasuryProductId: productId });
+    expect(created.status).toBe(201);
+    expect(fakeService.createTreasuryInvestment).toHaveBeenCalledWith({ treasuryProductId: productId });
+
+    const invalid = await request(app)
+      .post('/api/investments')
+      .send({ type: 'TREASURY', treasuryProductId: 'not-a-uuid' });
+    expect(invalid.status).toBe(400);
+
+    fakeService.createTreasuryInvestment.mockRejectedValueOnce(new Error('Treasury product not found'));
+    expect((await request(app).post('/api/investments').send({ type: 'TREASURY', treasuryProductId: productId })).status).toBe(404);
+
+    fakeService.createTreasuryInvestment.mockRejectedValueOnce(new Error('Product is already registered'));
+    expect((await request(app).post('/api/investments').send({ type: 'TREASURY', treasuryProductId: productId })).status).toBe(409);
+  });
+
+  it('dispatches FIXED_INCOME creation and maps validation / duplicate errors', async () => {
+    fakeService.createFixedIncomeInvestment.mockResolvedValueOnce({
+      ...RECORD,
+      type: 'FIXED_INCOME',
+      ticker: 'CDB-BANCO-INTER',
+      sector: 'Renda Fixa — CDB',
+    });
+    const app = buildApp();
+
+    const created = await request(app)
+      .post('/api/investments')
+      .send({ type: 'FIXED_INCOME', fixedIncomeType: 'CDB', displayName: 'CDB Banco Inter' });
+    expect(created.status).toBe(201);
+    expect(fakeService.createFixedIncomeInvestment).toHaveBeenCalledWith({
+      fixedIncomeType: 'CDB',
+      displayName: 'CDB Banco Inter',
+    });
+
+    const invalid = await request(app)
+      .post('/api/investments')
+      .send({ type: 'FIXED_INCOME', fixedIncomeType: 'INVALID', displayName: '' });
+    expect(invalid.status).toBe(400);
+
+    fakeService.createFixedIncomeInvestment.mockRejectedValueOnce(new Error('Ticker is already registered'));
+    const duplicate = await request(app)
+      .post('/api/investments')
+      .send({ type: 'FIXED_INCOME', fixedIncomeType: 'CDB', displayName: 'CDB Banco Inter' });
+    expect(duplicate.status).toBe(409);
+  });
+});
+
+describe('PATCH target-prices, current-value, sector, and GET price-history', () => {
+  beforeEach(() => {
+    fakeService = new FakeInvestmentService();
+    vi.clearAllMocks();
+  });
+
+  it('updates target prices and rejects invalid values or missing investments', async () => {
+    fakeService.updateTargetPrices.mockResolvedValueOnce({ ...RECORD, targetSellPrice: '35.00000000' });
+    const app = buildApp();
+
+    const ok = await request(app)
+      .patch('/api/investments/uuid-1/target-prices')
+      .send({ targetSellPrice: 35, targetBuyQuantity: 10 });
+    expect(ok.status).toBe(200);
+    expect(fakeService.updateTargetPrices).toHaveBeenCalledWith('uuid-1', {
+      targetSellPrice: 35,
+      targetBuyQuantity: 10,
+    });
+
+    const invalid = await request(app)
+      .patch('/api/investments/uuid-1/target-prices')
+      .send({ targetSellPrice: -1 });
+    expect(invalid.status).toBe(400);
+
+    fakeService.updateTargetPrices.mockRejectedValueOnce(new Error('Investment not found'));
+    const missing = await request(app)
+      .patch('/api/investments/missing/target-prices')
+      .send({ targetSellPrice: null });
+    expect(missing.status).toBe(404);
+  });
+
+  it('updates manual current value and rejects invalid payloads', async () => {
+    fakeService.updateCurrentValue.mockResolvedValueOnce({ ...RECORD, currentValue: '1500.00' });
+    const app = buildApp();
+
+    const ok = await request(app)
+      .patch('/api/investments/uuid-1/current-value')
+      .send({ currentValue: 1500 });
+    expect(ok.status).toBe(200);
+    expect(fakeService.updateCurrentValue).toHaveBeenCalledWith('uuid-1', { currentValue: 1500 });
+
+    const invalid = await request(app)
+      .patch('/api/investments/uuid-1/current-value')
+      .send({ currentValue: 0 });
+    expect(invalid.status).toBe(400);
+
+    fakeService.updateCurrentValue.mockRejectedValueOnce(new Error('Investment not found'));
+    expect((await request(app).patch('/api/investments/missing/current-value').send({ currentValue: null })).status).toBe(404);
+  });
+
+  it('updates sector and rejects unknown sectors', async () => {
+    fakeService.updateSector.mockResolvedValueOnce({ ...RECORD, sector: 'FIIs — Tijolo' });
+    const app = buildApp();
+
+    const ok = await request(app)
+      .patch('/api/investments/uuid-1/sector')
+      .send({ sector: 'FIIs — Tijolo' });
+    expect(ok.status).toBe(200);
+    expect(fakeService.updateSector).toHaveBeenCalledWith('uuid-1', 'FIIs — Tijolo');
+
+    const invalid = await request(app)
+      .patch('/api/investments/uuid-1/sector')
+      .send({ sector: 'Unknown Sector' });
+    expect(invalid.status).toBe(400);
+
+    fakeService.updateSector.mockRejectedValueOnce(new Error('Investment not found'));
+    expect((await request(app).patch('/api/investments/missing/sector').send({ sector: 'Bancos' })).status).toBe(404);
+  });
+
+  it('passes valid price-history range and falls back to 1Y on unsupported ranges', async () => {
+    fakeService.getPriceHistory.mockResolvedValue({ ticker: 'ITUB3', points: [] });
+    const app = buildApp();
+
+    const validRes = await request(app).get('/api/investments/uuid-1/price-history?range=6M');
+    expect(validRes.status).toBe(200);
+    expect(fakeService.getPriceHistory).toHaveBeenCalledWith('uuid-1', '6M');
+
+    const fallbackRes = await request(app).get('/api/investments/uuid-1/price-history?range=99Y');
+    expect(fallbackRes.status).toBe(200);
+    expect(fakeService.getPriceHistory).toHaveBeenLastCalledWith('uuid-1', '1Y');
+
+    fakeService.getPriceHistory.mockRejectedValueOnce(new Error('Investment not found'));
+    const missing = await request(app).get('/api/investments/missing/price-history');
+    expect(missing.status).toBe(404);
   });
 });
