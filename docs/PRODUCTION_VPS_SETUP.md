@@ -87,6 +87,7 @@ The current VPS runs Ubuntu cron in UTC and its cron package does not apply per-
 |---|---|
 | Database backup | Every 6 hours (host timezone, UTC on the current VPS) |
 | Price target alerts | 14:00 UTC Monday and Thursday (11:00 São Paulo time) |
+| IT Concursos search | 12:00 UTC Monday through Friday (09:00 São Paulo time) |
 | Isolated production tests | 06:00 UTC daily (03:00 São Paulo time) |
 | Let's Encrypt renewal and Nginx reload | 07:00 UTC daily (04:00 São Paulo time), only when a certificate renewal config exists |
 
@@ -114,7 +115,7 @@ The script `scripts/backup-db.sh` runs a PostgreSQL dump and uploads it to Cloud
 
 ### How it works
 
-- Queries the latest change across `investments`, `orders`, `comments`, `portfolio_comments`, `treasury_products`, `admin_users`, `budgets`, `budget_items`, `bills`, and `bill_month_settlements`
+- Queries the latest change across `investments`, `orders`, `comments`, `portfolio_comments`, `treasury_products`, `admin_users`, `budgets`, `budget_items`, `bills`, `bill_month_settlements`, `concursos`, `concurso_search_runs`, and `concurso_search_source_logs`
 - Compares per-table fingerprints against the last successful backup marker, so inserts, updates, and deletions identify the affected tables
 - If nothing changed, exits silently — no dump, no email
 - On change: runs `pg_dump | gzip`, uploads via `rclone`, and sends a success summary to Telegram
@@ -157,6 +158,9 @@ RESEND_API_KEY=re_xxxxxxxxxxxxxxxxxxxx    # send-only key from resend.com
 TELEGRAM_BOT_TOKEN=                       # optional; create with @BotFather
 TELEGRAM_CHAT_ID=                         # optional; both Telegram values are required together
 TELEGRAM_ALLOWED_USER_ID=                 # numeric Telegram account ID allowed to run production updates
+GEMINI_API_KEY=                           # optional; enables Gemini AI verification for IT concursos
+GEMINI_MODEL=gemini-3.5-flash-lite        # primary Gemini model for concurso verification
+GEMINI_FALLBACK_MODEL=gemini-3.1-flash-lite # fallback model used only when daily quota (PerDay) is reached
 ```
 
 ### Cron job
@@ -183,6 +187,10 @@ sudo journalctl -u cron --since today
 The schedule writes to `finance-target-alerts.log` in the project directory. A manual run can send an alert if a target is currently reached.
 
 The selected environment file must contain the existing `BACKUP_NOTIFY_EMAIL`, `BACKUP_FROM_EMAIL`, and `RESEND_API_KEY` settings. For Telegram delivery, also set both `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. To run a manual check, use `ENV_FILE=.env /bin/bash scripts/check-price-targets.sh` from the project root. The server image must be rebuilt and deployed so it includes `dist/jobs/target-price-alerts.js`.
+
+### IT Concursos Search (Production)
+
+The script `scripts/check-concursos.sh` runs `dist/jobs/concursos-search.js` inside the `server` container once per weekday at 09:00 `America/Sao_Paulo` (12:00 UTC, Monday–Friday), writing logs to `finance-concursos.log`. It scrapes Brazilian concurso portals, verifies candidates using `GEMINI_MODEL` (`gemini-3.5-flash-lite`) with per-minute backoff and daily-quota fallback to `GEMINI_FALLBACK_MODEL` (`gemini-3.1-flash-lite`), persists per-site logs, closes expired concursos, and notifies Telegram whenever new concursos appear, an upcoming concurso opens, or an error/limitation occurs (with Resend email fallback if Telegram fails). To run manually on the VPS, use `ENV_FILE=.env /bin/bash scripts/check-concursos.sh` (or pass `--stdout` to print active concursos without scraping).
 
 ### Email and Telegram notifications
 
@@ -237,6 +245,7 @@ Send one of these commands in the private chat:
 ```text
 /help
 /show price
+/show concursos
 /update pull
 /update restart
 /update telegram
@@ -247,7 +256,7 @@ Send one of these commands in the private chat:
 /update both-migrate
 ```
 
-`/show price` checks the current prices against your saved buy and sell targets and replies with the same report the scheduled alert would send. Unlike the scheduled alert, it sends the report to this chat only; it does not email, and it does not depend on the Monday/Thursday schedule. If no target is reached, it says so. Like the other commands, it works only from the authorized private chat and is refused while another operation is running. `/update pull` only pulls `origin/master` with fast-forward-only behavior; it does not build or restart containers. `/update restart` restarts all production Compose services, including Postgres, without pulling or building. `/update telegram` restarts the Telegram bot systemd service and reports its status after it comes back up. `/update test` builds and runs the isolated production test profile against the current checkout; it does not pull code or touch live service containers. The bot reports the test image build and test run, then sends a final result. A failure includes the failed step and a short output tail; complete command output remains in the systemd journal. Only one operation can run at a time. If another is active, the bot replies that it is busy.
+`/show price` checks the current prices against your saved buy and sell targets and replies with the same report the scheduled alert would send. `/show concursos` prints the currently active (open and upcoming) IT concursos and the latest search run status without triggering a new scrape. Unlike the scheduled alert, it sends the report to this chat only; it does not email, and it does not depend on the Monday/Thursday schedule. If no target is reached, it says so. Like the other commands, it works only from the authorized private chat and is refused while another operation is running. `/update pull` only pulls `origin/master` with fast-forward-only behavior; it does not build or restart containers. `/update restart` restarts all production Compose services, including Postgres, without pulling or building. `/update telegram` restarts the Telegram bot systemd service and reports its status after it comes back up. `/update test` builds and runs the isolated production test profile against the current checkout; it does not pull code or touch live service containers. The bot reports the test image build and test run, then sends a final result. A failure includes the failed step and a short output tail; complete command output remains in the systemd journal. Only one operation can run at a time. If another is active, the bot replies that it is busy.
 
 To run the same tests manually on the VPS, use:
 

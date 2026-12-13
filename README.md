@@ -100,6 +100,10 @@ Base URL: `http://localhost:3000`
 | `POST` | `/api/investments` | Create investment |
 | `PUT` | `/api/investments/:id` | Update investment |
 | `DELETE` | `/api/investments/:id` | Delete investment |
+| `GET` | `/api/concursos` | List discovered IT concursos (`CONCURSOS` permission) |
+| `PATCH` | `/api/concursos/:id` | Update favorite, dismissed, notes, or status |
+| `GET` | `/api/concursos/runs` | List recent concurso search runs and per-site logs |
+| `POST` | `/api/concursos/runs` | Trigger a manual concurso search (`202 Accepted`) |
 
 ### Request body for POST/PUT
 
@@ -135,6 +139,10 @@ Base URL: `http://localhost:3000`
 ## Data Model
 
 See [`DATABASE_SCHEMA.md`](DATABASE_SCHEMA.md) for the PostgreSQL tables, columns, relationships, indexes, and enums. It is maintained alongside Prisma schema and migration changes.
+
+### Backup Change-Detection Inventory
+
+`scripts/backup-db.sh` dumps the full PostgreSQL database to Cloudflare R2 whenever any row is inserted, updated, or deleted in: `investments`, `orders`, `comments`, `portfolio_comments`, `treasury_products`, `admin_users`, `budgets`, `budget_items`, `bills`, `bill_month_settlements`, `concursos`, `concurso_search_runs`, and `concurso_search_source_logs`.
 
 ## Troubleshooting
 

@@ -63,10 +63,20 @@ For the database tables, columns, relationships, indexes, and enums, see [`DATAB
 - The feed's channel head is rebranded to this server (title `Finance Manager News`, this server's link and description, no upstream favicon/generator) and its `atom:link rel="self"` points at this server's feed URL. Feed readers use the self link as the feed's canonical identity, so leaving the upstream URL there makes them dedupe the proxy back to the original feed. Item titles, links, and dates keep the original article data.
 - Stories with any excluded category (see `EXCLUDED_CATEGORIES` in `news-feed-service.ts`) are removed from the served RSS and reported as excluded by the JSON endpoint.
 
+## Concursos
+
+- The Concursos module tracks open and upcoming (*previsto / autorizado*) higher-education Brazilian IT public exams (*concursos públicos*) that accept a **Sistemas de Informação** graduation (including generic IT/computing degrees) and are located in **Santa Catarina**, explicitly allow **remote work / teletrabalho**, or are **Nacional** IT concursos.
+- Searches scrape configured Brazilian concurso portals (PCI Concursos SC/Nacional/Previstos/TI and Concursos no Brasil SC/Nacional), pre-filter and deduplicate candidates across portals, fetch candidate detail pages, and verify eligibility with Gemini (`gemini-3.5-flash-lite` primary). Requests are batched and paced; per-minute (`PerMinute`) 429 limits wait (`RetryInfo.retryDelay` or 65 s fallback) and retry on the primary model without switching, whereas daily (`PerDay`) quota exhaustion switches to `gemini-3.1-flash-lite` for the rest of the run.
+- If `GEMINI_API_KEY` is unset or Gemini fails, affected candidates fall back to keyword filtering tagged `KEYWORD_ONLY` and the run records `PARTIAL` or `FAILED` with explicit limitations.
+- Every search execution persists a `ConcursoSearchRun` and per-site `ConcursoSearchSourceLog` entries showing all sites checked, HTTP status, scraped/matched counts, detail page fetch counts, AI verification status/model, and any errors or limitations.
+- Concursos found by the module are kept in history after closing. An `OPEN` concurso automatically transitions to `CLOSED` once its `registrationEnd` date passes (`America/Sao_Paulo`), or after it disappears from active listings for 2 consecutive clean full runs when no future deadline is known. Re-syncing preserves user-curated fields (`isFavorite`, `isDismissed`, `notes`).
+- Scheduled runs execute once per weekday (Monday–Friday, 09:00 `America/Sao_Paulo` / 12:00 UTC) and notify Telegram when new concursos are found, when a tracked `UPCOMING` concurso transitions to `OPEN`, or when a run ends with errors or limitations (`PARTIAL` / `FAILED`). Clean runs with no new or newly-opened concursos do not send Telegram notifications.
+
 ## Access permissions
 
 - `INVESTMENTS` grants access to investment, order, comment, and treasury-product features. `BILLS_CONTROL` grants access to Bills Control.
 - `BUDGET` grants access to the Budgets page and limits users to their own budgets. `ADMIN` allows cross-user budget access, and is granted only to the exact `admin_finance` username by the seed and migration.
+- `CONCURSOS` grants access to the Concursos page and `/api/concursos` endpoints, and is granted initially only to the exact `admin_finance` username by the seed and migration.
 - A user may have any combination of these permissions. Both the UI and server enforce page access; the server remains authoritative.
 - Admin sessions last at least 90 days. Every authenticated request slides both the database expiry and the browser cookie back to the configured lifetime (minimum 90 days), so a user only needs to log in again after 90 days without accessing the app.
 - Each budget belongs to the authenticated admin who created it. Users with only `BUDGET` can list, view, and manage items only in their own budgets. Users with `ADMIN` can select users with budgets and view and manage their budget items. Items store signed monetary values and the budget total includes all items regardless of paid status.

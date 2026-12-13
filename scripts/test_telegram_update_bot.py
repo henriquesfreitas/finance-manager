@@ -58,6 +58,19 @@ print("Sell target reached: R$ 38,00")
 """
 
 
+FAKE_CONCURSOS_PROCESS = """
+import sys
+
+mode = sys.argv[1]
+if mode == "fail":
+    print("synthetic concursos failure", file=sys.stderr)
+    raise SystemExit(5)
+print("📋 Finance Manager — Concursos TI (SC / Remoto / Nacional)")
+print("🟢 Abertos (1):")
+print("• [ABERTO] Prefeitura de Tubarão - SC — Analista de TI")
+"""
+
+
 class FakeTelegramApi:
     def __init__(self) -> None:
         self.messages: list[str] = []
@@ -107,7 +120,12 @@ class TelegramUpdateBotTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.offset_path.unlink(missing_ok=True)
 
-    def make_bot(self, failure: str = "none", price_mode: str = "ok") -> TelegramUpdateBot:
+    def make_bot(
+        self,
+        failure: str = "none",
+        price_mode: str = "ok",
+        concursos_mode: str = "ok",
+    ) -> TelegramUpdateBot:
         return TelegramUpdateBot(
             self.config,
             self.api,
@@ -124,6 +142,13 @@ class TelegramUpdateBotTests(unittest.TestCase):
                 "-c",
                 FAKE_PRICE_PROCESS,
                 price_mode,
+            ],
+            concursos_command_prefix=[
+                sys.executable,
+                "-u",
+                "-c",
+                FAKE_CONCURSOS_PROCESS,
+                concursos_mode,
             ],
         )
 
@@ -231,7 +256,25 @@ class TelegramUpdateBotTests(unittest.TestCase):
     def test_show_price_rejects_unknown_arguments(self) -> None:
         self.bot.handle_message(self.message("/show"))
         self.bot.handle_message(self.message("/show balance"))
-        self.assertEqual(self.message_snapshot(), ["Usage: /show price", "Usage: /show price"])
+        self.assertEqual(
+            self.message_snapshot(),
+            ["Usage: /show <price|concursos>", "Usage: /show <price|concursos>"],
+        )
+
+    def test_show_concursos_returns_report(self) -> None:
+        self.bot.handle_message(self.message("/show concursos"))
+        self.wait_for_idle()
+        messages = self.message_snapshot()
+        self.assertTrue(any("Loading active IT concursos" in message for message in messages))
+        self.assertTrue(any("Prefeitura de Tubarão" in message for message in messages))
+
+    def test_show_concursos_failure_includes_output_tail(self) -> None:
+        self.bot = self.make_bot(concursos_mode="fail")
+        self.bot.handle_message(self.message("/show concursos"))
+        self.wait_for_idle()
+        failure = next(message for message in self.message_snapshot() if "Concursos report failed" in message)
+        self.assertIn("exit code 5", failure)
+        self.assertIn("synthetic concursos failure", failure)
 
     def test_show_price_is_refused_while_an_update_runs(self) -> None:
         self.bot.handle_message(self.message("/update frontend"))

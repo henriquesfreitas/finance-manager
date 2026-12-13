@@ -40,6 +40,7 @@ STEP_LABELS = {
 HELP_TEXT = (
     "Available commands:\n"
     "/show price\n"
+    "/show concursos\n"
     "/update pull\n"
     "/update restart\n"
     "/update telegram\n"
@@ -171,6 +172,7 @@ class TelegramUpdateBot:
         api: Any,
         command_prefix: list[str] | None = None,
         price_command_prefix: list[str] | None = None,
+        concursos_command_prefix: list[str] | None = None,
     ) -> None:
         self.config = config
         self.api = api
@@ -178,6 +180,11 @@ class TelegramUpdateBot:
         self.price_command_prefix = price_command_prefix or [
             "/bin/bash",
             str(config.project_dir / "scripts" / "check-price-targets.sh"),
+            "--stdout",
+        ]
+        self.concursos_command_prefix = concursos_command_prefix or [
+            "/bin/bash",
+            str(config.project_dir / "scripts" / "check-concursos.sh"),
             "--stdout",
         ]
         self.bot_username: str | None = None
@@ -242,8 +249,10 @@ class TelegramUpdateBot:
         if command == "/show":
             if len(parts) == 2 and parts[1].lower() == "price":
                 self.start_price_report()
+            elif len(parts) == 2 and parts[1].lower() == "concursos":
+                self.start_concursos_report()
             else:
-                self.notify("Usage: /show price")
+                self.notify("Usage: /show <price|concursos>")
             return
         if command != "/update":
             self.notify(HELP_TEXT)
@@ -329,6 +338,48 @@ class TelegramUpdateBot:
             LOG.exception("Price target report failed")
             detail = self._redact(str(error), self.config.token)[:800]
             self.notify(f"❌ Price target check failed.\n{detail}")
+        finally:
+            with self._state_lock:
+                self._busy = False
+
+    def start_concursos_report(self) -> None:
+        with self._state_lock:
+            already_running = self._busy
+            if not already_running:
+                self._busy = True
+        if already_running:
+            self.notify("A production operation is already running. Please wait for it to finish.")
+            return
+        self.notify("⏳ Loading active IT concursos.")
+        threading.Thread(target=self._run_concursos_report, daemon=True).start()
+
+    def _run_concursos_report(self) -> None:
+        try:
+            result = subprocess.run(
+                list(self.concursos_command_prefix),
+                cwd=self.config.project_dir,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=120,
+            )
+            output = (result.stdout or "").strip()
+            if result.returncode != 0:
+                details = self._redact((result.stderr or output).strip(), self.config.token)
+                if len(details) > 1800:
+                    details = "…\n" + details[-1800:]
+                suffix = f"\n\nLast output:\n{details}" if details else ""
+                self.notify(f"❌ Concursos report failed (exit code {result.returncode}).{suffix}")
+            elif not output:
+                self.notify("No concursos data was returned.")
+            else:
+                self.notify(output)
+        except subprocess.TimeoutExpired:
+            self.notify("❌ Concursos report timed out.")
+        except Exception as error:
+            LOG.exception("Concursos report failed")
+            detail = self._redact(str(error), self.config.token)[:800]
+            self.notify(f"❌ Concursos report failed.\n{detail}")
         finally:
             with self._state_lock:
                 self._busy = False

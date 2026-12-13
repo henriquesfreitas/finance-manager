@@ -35,6 +35,9 @@ services:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD}
       SESSION_COOKIE_NAME: ${SESSION_COOKIE_NAME:-finance_session}
       SESSION_EXPIRY_DAYS: ${SESSION_EXPIRY_DAYS:-90}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      GEMINI_FALLBACK_MODEL: ${GEMINI_FALLBACK_MODEL:-gemini-3.1-flash-lite}
     healthcheck:
       test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3000/health"]
       interval: 30s

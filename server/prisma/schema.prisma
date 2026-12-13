@@ -184,6 +184,7 @@ enum AppPermission {
   BILLS_CONTROL
   BUDGET
   ADMIN
+  CONCURSOS
 }
 
 model Budget {
@@ -225,4 +226,140 @@ model AdminSession {
   @@index([token])
   @@index([expiresAt])
   @@map("admin_sessions")
+}
+
+enum ConcursoStatus {
+  OPEN
+  UPCOMING
+  CLOSED
+}
+
+enum ConcursoLocationScope {
+  SANTA_CATARINA
+  REMOTE
+  NACIONAL
+}
+
+enum ConcursoWorkMode {
+  IN_PERSON
+  HYBRID
+  REMOTE
+  UNSPECIFIED
+}
+
+enum ConcursoRunTrigger {
+  SCHEDULED
+  MANUAL_UI
+  TELEGRAM
+}
+
+enum ConcursoRunStatus {
+  RUNNING
+  SUCCESS
+  PARTIAL
+  FAILED
+}
+
+enum ConcursoAiStatus {
+  OK
+  PARTIAL
+  FAILED
+  SKIPPED
+}
+
+enum ConcursoSourceStatus {
+  OK
+  WARNING
+  ERROR
+}
+
+model Concurso {
+  id                        String                @id @default(uuid())
+  fingerprint               String                @unique @db.VarChar(255)
+  title                     String                @db.VarChar(300)
+  organization              String                @db.VarChar(200)
+  banca                     String?               @db.VarChar(120)
+  status                    ConcursoStatus        @default(OPEN)
+  locationScope             ConcursoLocationScope
+  city                      String?               @db.VarChar(120)
+  state                     String?               @db.VarChar(10)
+  workMode                  ConcursoWorkMode      @default(UNSPECIFIED)
+  roles                     String[]              @default([])
+  educationRequirement      String?               @db.VarChar(300)
+  acceptsSistemasInformacao Boolean               @default(true)
+  salaryText                String?               @db.VarChar(120)
+  vacanciesText             String?               @db.VarChar(120)
+  registrationStart         DateTime?             @db.Date
+  registrationEnd           DateTime?             @db.Date
+  sourceName                String                @db.VarChar(100)
+  sourceUrl                 String                @db.VarChar(1000)
+  editalUrl                 String?               @db.VarChar(1000)
+  aiSummary                 String?               @db.VarChar(2000)
+  aiConfidence              String?               @db.VarChar(20)
+  firstSeenAt               DateTime              @default(now())
+  lastSeenAt                DateTime              @default(now())
+  missedFullRunsCount       Int                   @default(0)
+  closedAt                  DateTime?
+  notifiedOpenAt            DateTime?
+  notifiedUpcomingAt        DateTime?
+  isFavorite                Boolean               @default(false)
+  isDismissed               Boolean               @default(false)
+  notes                     String?               @db.VarChar(2000)
+  createdAt                 DateTime              @default(now())
+  updatedAt                 DateTime              @updatedAt
+
+  @@index([status, isDismissed, registrationEnd])
+  @@index([firstSeenAt])
+  @@map("concursos")
+}
+
+model ConcursoSearchRun {
+  id                       String                    @id @default(uuid())
+  trigger                  ConcursoRunTrigger
+  status                   ConcursoRunStatus         @default(RUNNING)
+  startedAt                DateTime                  @default(now())
+  finishedAt               DateTime?
+  sourcesCheckedCount      Int                       @default(0)
+  sourcesSucceededCount    Int                       @default(0)
+  itemsScrapedCount        Int                       @default(0)
+  candidatesEvaluatedCount Int                       @default(0)
+  newFoundCount            Int                       @default(0)
+  reopenedOrOpenedCount    Int                       @default(0)
+  closedCount              Int                       @default(0)
+  aiProvider               String?                   @db.VarChar(50)
+  aiModel                  String?                   @db.VarChar(150)
+  aiStatus                 ConcursoAiStatus          @default(SKIPPED)
+  aiErrorMessage           String?                   @db.VarChar(1000)
+  limitations              String[]                  @default([])
+  errorMessage             String?                   @db.VarChar(1000)
+  telegramNotified         Boolean                   @default(false)
+  telegramError            String?                   @db.VarChar(500)
+  sourceLogs               ConcursoSearchSourceLog[]
+  createdAt                DateTime                  @default(now())
+  updatedAt                DateTime                  @updatedAt
+
+  @@index([startedAt])
+  @@map("concurso_search_runs")
+}
+
+model ConcursoSearchSourceLog {
+  id                 String               @id @default(uuid())
+  runId              String
+  run                ConcursoSearchRun    @relation(fields: [runId], references: [id], onDelete: Cascade)
+  sourceKey          String               @db.VarChar(80)
+  sourceName         String               @db.VarChar(150)
+  sourceUrl          String               @db.VarChar(500)
+  status             ConcursoSourceStatus
+  httpStatus         Int?
+  itemsScraped       Int                  @default(0)
+  candidatesMatched  Int                  @default(0)
+  detailPagesFetched Int                  @default(0)
+  detailPagesFailed  Int                  @default(0)
+  durationMs         Int                  @default(0)
+  warningMessage     String?              @db.VarChar(500)
+  errorMessage       String?              @db.VarChar(500)
+  createdAt          DateTime             @default(now())
+
+  @@index([runId, sourceKey])
+  @@map("concurso_search_source_logs")
 }

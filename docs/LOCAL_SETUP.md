@@ -31,7 +31,8 @@ npm install
 :: Return from client/ to the project root
 cd ..
 copy .env.example server\.env
-:: Edit server\.env if you need non-default DB credentials
+:: Edit server\.env if you need non-default DB credentials or set GEMINI_API_KEY
+:: for AI verification in the Concursos module (optional; falls back to keywords)
 ```
 
 ### 3. Start PostgreSQL

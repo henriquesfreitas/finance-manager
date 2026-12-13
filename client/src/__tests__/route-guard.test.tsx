@@ -213,6 +213,29 @@ describe('RouteGuard — authenticated user', () => {
 
     expect(loc.replace).toHaveBeenCalledWith('/');
   });
+
+  it('redirects users without CONCURSOS permission away from /concursos', () => {
+    mockUseAuth.mockImplementation(() => authState({ isAuthenticated: true }));
+    const loc = makeLocationService('/concursos');
+
+    render(React.createElement(RouteGuard, { locationService: loc }, React.createElement('div', null, 'Concursos content')));
+
+    expect(loc.replace).toHaveBeenCalledWith('/');
+    expect(screen.queryByText('Concursos content')).not.toBeInTheDocument();
+  });
+
+  it('renders /concursos when the user has CONCURSOS permission', () => {
+    mockUseAuth.mockImplementation(() => ({
+      ...authState({ isAuthenticated: true }),
+      admin: { id: 'admin-1', username: 'admin_finance', permissions: ['INVESTMENTS', 'CONCURSOS'] },
+    }));
+    const loc = makeLocationService('/concursos');
+
+    render(React.createElement(RouteGuard, { locationService: loc }, React.createElement('div', null, 'Concursos content')));
+
+    expect(screen.getByText('Concursos content')).toBeInTheDocument();
+    expect(loc.replace).not.toHaveBeenCalled();
+  });
 });
 
 describe('RouteGuard — spinner accessibility', () => {

@@ -12,6 +12,7 @@ erDiagram
     ADMIN_USERS ||--o{ ADMIN_SESSIONS : has
     ADMIN_USERS ||--o{ BUDGETS : owns
     BUDGETS ||--o{ BUDGET_ITEMS : contains
+    CONCURSO_SEARCH_RUNS ||--o{ CONCURSO_SEARCH_SOURCE_LOGS : records
 
     TREASURY_PRODUCTS {
         uuid id PK
@@ -111,6 +112,82 @@ erDiagram
         boolean isPaid
         datetime createdAt
         datetime updatedAt
+    }
+    CONCURSOS {
+        uuid id PK
+        varchar fingerprint UK
+        varchar title
+        varchar organization
+        varchar banca "nullable"
+        ConcursoStatus status
+        ConcursoLocationScope locationScope
+        varchar city "nullable"
+        varchar state "nullable"
+        ConcursoWorkMode workMode
+        string roles "array"
+        varchar educationRequirement "nullable"
+        boolean acceptsSistemasInformacao
+        varchar salaryText "nullable"
+        varchar vacanciesText "nullable"
+        date registrationStart "nullable"
+        date registrationEnd "nullable"
+        varchar sourceName
+        varchar sourceUrl
+        varchar editalUrl "nullable"
+        varchar aiSummary "nullable"
+        varchar aiConfidence "nullable"
+        datetime firstSeenAt
+        datetime lastSeenAt
+        int missedFullRunsCount
+        datetime closedAt "nullable"
+        datetime notifiedOpenAt "nullable"
+        datetime notifiedUpcomingAt "nullable"
+        boolean isFavorite
+        boolean isDismissed
+        varchar notes "nullable"
+        datetime createdAt
+        datetime updatedAt
+    }
+    CONCURSO_SEARCH_RUNS {
+        uuid id PK
+        ConcursoRunTrigger trigger
+        ConcursoRunStatus status
+        datetime startedAt
+        datetime finishedAt "nullable"
+        int sourcesCheckedCount
+        int sourcesSucceededCount
+        int itemsScrapedCount
+        int candidatesEvaluatedCount
+        int newFoundCount
+        int reopenedOrOpenedCount
+        int closedCount
+        varchar aiProvider "nullable"
+        varchar aiModel "nullable"
+        ConcursoAiStatus aiStatus
+        varchar aiErrorMessage "nullable"
+        string limitations "array"
+        varchar errorMessage "nullable"
+        boolean telegramNotified
+        varchar telegramError "nullable"
+        datetime createdAt
+        datetime updatedAt
+    }
+    CONCURSO_SEARCH_SOURCE_LOGS {
+        uuid id PK
+        uuid runId FK
+        varchar sourceKey
+        varchar sourceName
+        varchar sourceUrl
+        ConcursoSourceStatus status
+        int httpStatus "nullable"
+        int itemsScraped
+        int candidatesMatched
+        int detailPagesFetched
+        int detailPagesFailed
+        int durationMs
+        varchar warningMessage "nullable"
+        varchar errorMessage "nullable"
+        datetime createdAt
     }
 ```
 
@@ -259,6 +336,95 @@ The table has an index on (`ownerId`, `createdAt`) for owner-scoped budget listi
 
 The table has an index on (`budgetId`, `itemDate`, `createdAt`) for listing a budget's items.
 
+### `concursos` (`Concurso`)
+
+| Column | PostgreSQL type | Constraints and behavior |
+|---|---|---|
+| `id` | UUID | Primary key; generated UUID |
+| `fingerprint` | VARCHAR(255) | Required; unique deduplication key across portals |
+| `title` | VARCHAR(300) | Required |
+| `organization` | VARCHAR(200) | Required |
+| `banca` | VARCHAR(120) | Nullable |
+| `status` | `ConcursoStatus` | Required; defaults to `OPEN` |
+| `locationScope` | `ConcursoLocationScope` | Required (`SANTA_CATARINA`, `REMOTE`, or `NACIONAL`) |
+| `city` | VARCHAR(120) | Nullable |
+| `state` | VARCHAR(10) | Nullable |
+| `workMode` | `ConcursoWorkMode` | Required; defaults to `UNSPECIFIED` |
+| `roles` | TEXT[] | Required; defaults to empty array |
+| `educationRequirement` | VARCHAR(300) | Nullable |
+| `acceptsSistemasInformacao` | BOOLEAN | Required; defaults to `true` |
+| `salaryText` | VARCHAR(120) | Nullable |
+| `vacanciesText` | VARCHAR(120) | Nullable |
+| `registrationStart` | DATE | Nullable |
+| `registrationEnd` | DATE | Nullable |
+| `sourceName` | VARCHAR(100) | Required |
+| `sourceUrl` | VARCHAR(1000) | Required |
+| `editalUrl` | VARCHAR(1000) | Nullable |
+| `aiSummary` | VARCHAR(2000) | Nullable |
+| `aiConfidence` | VARCHAR(20) | Nullable (`HIGH`, `MEDIUM`, `LOW`, or `KEYWORD_ONLY`) |
+| `firstSeenAt` | TIMESTAMP | Required; defaults to current time; indexed |
+| `lastSeenAt` | TIMESTAMP | Required; defaults to current time |
+| `missedFullRunsCount` | INTEGER | Required; defaults to `0` |
+| `closedAt` | TIMESTAMP | Nullable |
+| `notifiedOpenAt` | TIMESTAMP | Nullable |
+| `notifiedUpcomingAt` | TIMESTAMP | Nullable |
+| `isFavorite` | BOOLEAN | Required; defaults to `false` |
+| `isDismissed` | BOOLEAN | Required; defaults to `false` |
+| `notes` | VARCHAR(2000) | Nullable |
+| `createdAt` | TIMESTAMP | Required; defaults to current time |
+| `updatedAt` | TIMESTAMP | Required; maintained by Prisma on update |
+
+The table has indexes on (`status`, `isDismissed`, `registrationEnd`) and (`firstSeenAt`).
+
+### `concurso_search_runs` (`ConcursoSearchRun`)
+
+| Column | PostgreSQL type | Constraints and behavior |
+|---|---|---|
+| `id` | UUID | Primary key; generated UUID |
+| `trigger` | `ConcursoRunTrigger` | Required |
+| `status` | `ConcursoRunStatus` | Required; defaults to `RUNNING` |
+| `startedAt` | TIMESTAMP | Required; defaults to current time; indexed |
+| `finishedAt` | TIMESTAMP | Nullable |
+| `sourcesCheckedCount` | INTEGER | Required; defaults to `0` |
+| `sourcesSucceededCount` | INTEGER | Required; defaults to `0` |
+| `itemsScrapedCount` | INTEGER | Required; defaults to `0` |
+| `candidatesEvaluatedCount` | INTEGER | Required; defaults to `0` |
+| `newFoundCount` | INTEGER | Required; defaults to `0` |
+| `reopenedOrOpenedCount` | INTEGER | Required; defaults to `0` |
+| `closedCount` | INTEGER | Required; defaults to `0` |
+| `aiProvider` | VARCHAR(50) | Nullable |
+| `aiModel` | VARCHAR(150) | Nullable |
+| `aiStatus` | `ConcursoAiStatus` | Required; defaults to `SKIPPED` |
+| `aiErrorMessage` | VARCHAR(1000) | Nullable |
+| `limitations` | TEXT[] | Required; defaults to empty array |
+| `errorMessage` | VARCHAR(1000) | Nullable |
+| `telegramNotified` | BOOLEAN | Required; defaults to `false` |
+| `telegramError` | VARCHAR(500) | Nullable |
+| `createdAt` | TIMESTAMP | Required; defaults to current time |
+| `updatedAt` | TIMESTAMP | Required; maintained by Prisma on update |
+
+### `concurso_search_source_logs` (`ConcursoSearchSourceLog`)
+
+| Column | PostgreSQL type | Constraints and behavior |
+|---|---|---|
+| `id` | UUID | Primary key; generated UUID |
+| `runId` | UUID | Required foreign key to `concurso_search_runs.id`; cascades on run deletion |
+| `sourceKey` | VARCHAR(80) | Required |
+| `sourceName` | VARCHAR(150) | Required |
+| `sourceUrl` | VARCHAR(500) | Required |
+| `status` | `ConcursoSourceStatus` | Required |
+| `httpStatus` | INTEGER | Nullable |
+| `itemsScraped` | INTEGER | Required; defaults to `0` |
+| `candidatesMatched` | INTEGER | Required; defaults to `0` |
+| `detailPagesFetched` | INTEGER | Required; defaults to `0` |
+| `detailPagesFailed` | INTEGER | Required; defaults to `0` |
+| `durationMs` | INTEGER | Required; defaults to `0` |
+| `warningMessage` | VARCHAR(500) | Nullable |
+| `errorMessage` | VARCHAR(500) | Nullable |
+| `createdAt` | TIMESTAMP | Required; defaults to current time |
+
+The table has a composite index on (`runId`, `sourceKey`).
+
 ## Enums
 
 | Enum | Values |
@@ -268,7 +434,14 @@ The table has an index on (`budgetId`, `itemDate`, `createdAt`) for listing a bu
 | `OrderType` | `BUY`, `SELL`, `BONUS`, `SPLIT` |
 | `BillPayer` | `HENRIQUE`, `AMANDA` |
 | `BillType` | `INTERNET`, `CLEANING`, `CONDOMINIO`, `ENERGY`, `CARD`, `OTHER`, `RECEIVED` |
-| `AppPermission` | `INVESTMENTS`, `BILLS_CONTROL`, `BUDGET`, `ADMIN` |
+| `AppPermission` | `INVESTMENTS`, `BILLS_CONTROL`, `BUDGET`, `ADMIN`, `CONCURSOS` |
+| `ConcursoStatus` | `OPEN`, `UPCOMING`, `CLOSED` |
+| `ConcursoLocationScope` | `SANTA_CATARINA`, `REMOTE`, `NACIONAL` |
+| `ConcursoWorkMode` | `IN_PERSON`, `HYBRID`, `REMOTE`, `UNSPECIFIED` |
+| `ConcursoRunTrigger` | `SCHEDULED`, `MANUAL_UI`, `TELEGRAM` |
+| `ConcursoRunStatus` | `RUNNING`, `SUCCESS`, `PARTIAL`, `FAILED` |
+| `ConcursoAiStatus` | `OK`, `PARTIAL`, `FAILED`, `SKIPPED` |
+| `ConcursoSourceStatus` | `OK`, `WARNING`, `ERROR` |
 
 ## Updating this reference
 
